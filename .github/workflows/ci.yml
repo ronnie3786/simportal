@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the native helper
+        run: native/build.sh
+      - name: Unit tests
+        run: npm test
+      - name: Syntax check
+        run: for f in lib/*.js bin/*.js web/*.js; do node --check "$f"; done
+      - name: Private API shapes (informational; CI's Xcode may differ)
+        run: bin/simbridge doctor || echo "::warning::Private API shapes differ from the verified Xcode. See the doctor output above."
+      - name: No absolute home paths
+        run: "! grep -rnE '/Users/[A-Za-z]' --exclude-dir=.git --exclude=simbridge ."

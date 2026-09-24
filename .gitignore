@@ -1,0 +1,3 @@
+bin/simbridge
+node_modules/
+.DS_Store
