@@ -1,0 +1,28 @@
+{
+  "name": "simportal",
+  "version": "0.1.0",
+  "description": "Stream and control iOS simulators from any browser, and give coding agents the same devices.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "simportal": "bin/simportal.js"
+  },
+  "scripts": {
+    "build": "native/build.sh",
+    "start": "node bin/simportal.js serve",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin"
+  ],
+  "keywords": ["ios", "simulator", "xcode", "streaming", "webcodecs", "mcp", "ai-agents", "tailscale"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ronnie3786/simportal.git"
+  },
+  "author": "Ronnie Rocha",
+  "license": "MIT"
+}
