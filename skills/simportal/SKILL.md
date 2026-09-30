@@ -1,7 +1,7 @@
 ---
 name: simportal
-description: Use SimPortal to save compiled iOS simulator checkpoint builds, create exact-build live previews, inspect progress and storage, or screenshot and control a simulator. Also use when integrating SimPortal HTTP, CLI, MCP or viewer APIs into any project or companion app. Covers durable retries, multiple builds per feature/session, provenance, safe cleanup and shared-focus boundaries.
-compatibility: Requires a configured SimPortal host running macOS, Xcode and Node 22.13+. CLI and stdio MCP execute on that host; authenticated HTTP clients may be remote. This skill is otherwise agent- and project-independent.
+description: Use SimPortal to save compiled iOS simulator checkpoint builds create exact-build live previews, inspect progress, storage and stale simulators, or screenshot and control a simulator. Also use when integrating SimPortal HTTP, CLI, MCP or viewer APIs into any project or companion app. Covers durable retries, multiple builds per feature/session, provenance, safe cleanup and shared-focus boundaries.
+compatibility: Requires a configured SimPortal host running macOS, Xcode and Node 22.13+. CLI and stdio MCP execute on that host; authenticated HTTP clients may be remote. Agent- and project-independent, with a section for applications that provide their own checkpoint tool.
 ---
 
 # SimPortal
@@ -20,6 +20,27 @@ SimPortal saves simulator app builds and streams/controls the host Mac's simulat
 | Inspect disk or delete a saved copy | [Cleanup](references/builds.md#storage-and-explicit-cleanup) |
 | Install/update this skill in another project | [Skill packaging](references/agent-skill.md) |
 | Find exact MCP argument names | Live `tools/list`; offline [catalog snapshot](references/mcp-tools.json) |
+
+## Inside an application's workflow
+
+When the session belongs to an application that provides its own checkpoint tool, save builds through that tool, not directly. The application then records the feature, stage and session and shows the build to the person. For example, a host application might expose this tool to a feature's coordinator and workers as `register_simulator_build`:
+
+1. Build the app for an iOS Simulator destination with the project's own build workflow: the scheme and configuration you test with. Only when the project has no other build instructions, for example:
+
+   ```sh
+   xcodebuild -scheme '<Scheme>' -configuration Debug -destination 'generic/platform=iOS Simulator' \
+     -derivedDataPath build/simulator build
+   ```
+
+2. Call `register_simulator_build` with `app_path` set to the absolute path of the built app, such as `…/build/simulator/Build/Products/Debug-iphonesimulator/<App>.app`, and a short `label` such as `Round 2: export sheet`. Optional fields: `configuration`, `scheme`, and `device_build_id` when the same round also has a matching device build.
+3. `ready` means SimPortal saved it: the build appears in that feature's **Builds** section and on its workflow stage, with **Open in Simulator**. `registering` means SimPortal is still working on it; do not register it again.
+
+- The tool works out the feature, stage, assignment and session itself. Do not pass or invent IDs, and do not also run `simportal build register`: a direct registration from inside the session is not associated with the feature.
+- Register only a build that compiled successfully. Never a device build (`-iphoneos`), an archive or IPA, or another feature's output. A saved build is a preview for the person, not verification evidence.
+- The tool exists only for a feature's coordinator and workers, on a machine whose companion has SimPortal set up. A lead agent relays the request to the feature. If the tool is missing, say that this machine isn't set up for simulator checkpoints rather than substituting a direct registration, unless the person asks for one.
+- A refusal for low disk space is not a reason to delete files or lower limits. Point the person to SimPortal's **Machines** page, where they can delete stale simulators.
+
+Outside such an application, use the steps below.
 
 ## Establish identity and transport first
 
