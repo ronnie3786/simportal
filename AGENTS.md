@@ -25,6 +25,8 @@ A live, controllable iOS Simulator in the browser plus a CLI, HTTP API and MCP s
 - Artifact roots are opt-in and token-only for handoff. No arbitrary URL fetches, symlink traversal, builds, runtime downloads, focus writes or implicit device reuse.
 - Registration creates no simulator. Anchor builds to stable project/feature IDs, retain producing session/checkpoint as provenance, and never infer associations or selection from names/file dates. Build IDs/metadata are immutable; previews reuse the registered bytes and check their digest before effects. Keep schema migration additive and preserve old request receipts.
 - Build cleanup is explicit, confirmed and durable. Only delete the ledger-owned staged build directory by exact UUID; never caller input paths, simulators, Xcode caches or symlink targets. Fence new previews immediately, recheck active/uncertain work and current device/helper state, preserve tombstones/receipts, and never replay uncertain deletion. A 14-day age is a suggestion, not authority. Keep schema 3 downgrade protection.
+- Simulator deletion is a person's confirmed action on one exact UDID (`delete_simulator`), never automatic and never selected by name, age or staleness alone. The reviewed `lastUsedAt` must still match; only a `Shutdown`, unstreamed device with no active preview operation qualifies, rechecked at acceptance and immediately before `simctl delete`, then confirmed gone from a fresh listing. Stop/cancel/idle policy still never delete. Keep the lazy schema 4 bump (first deletion record) and never lower a ledger version on open.
+- The Machines view reaches other Macs only through discovered or configured peers' `tailscale serve` origins with this Mac's tailnet identity. Never forward the token or cookies, never turn a client-supplied machine ID into a URL, and act on another Mac only for an owner-level session.
 - Readiness needs a valid initial configuration/keyframe and exact app process still present after it, not helper startup alone. Keep historical ready receipts separate from current health/client display. Release probe subscriptions.
 
 ## Rules that keep the host's simulators alive
@@ -51,6 +53,7 @@ A live, controllable iOS Simulator in the browser plus a CLI, HTTP API and MCP s
 npm test
 node scripts/workbench-ui-smoke.js # opt-in installed Chrome; shelf/filter/theme/viewer/touch layout, synthetic HTTP/WS
 node scripts/storage-ui-smoke.js  # opt-in installed Chrome, synthetic files/server, no simulator commands
+node scripts/machines-ui-smoke.js # opt-in installed Chrome, two synthetic servers (this Mac + a peer), no simulator commands
 node bin/simportal.js doctor
 node bin/simportal.js selftest   # end to end on a throwaway simulator
 node bin/simportal.js stop; node bin/simportal.js start   # pick up server changes

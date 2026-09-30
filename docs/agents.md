@@ -60,6 +60,8 @@ Use `build list --project <id> --feature <id>` and optional session/checkpoint f
 
 Age is not authorization. After explicit user confirmation of an exact build, use `build delete <id> --request-id <uuid> --digest <artifact.digest|none> --confirm --json`, or MCP `delete_build`. Observe the returned operation. Preserve request IDs across lost responses; never assume acceptance means deletion succeeded. History remains and deleted builds cannot produce new previews. See [full cleanup semantics](builds.md#storage-and-explicit-cleanup).
 
+Simulator devices are separate. `simulators --stale --json` / `GET /api/simulators` lists this Mac's devices with size, last use, 7-day staleness and blockers; the browser's **Machines** page shows every SimPortal Mac on the tailnet. Deleting a device erases its app data, so only after the user explicitly confirms that exact simulator: `simulators delete <udid> --request-id <uuid> --last-used <reviewed lastUsedAt|none> --confirm --json`, then observe the operation. There is no MCP deletion tool. See [simulator deletion](api.md#simulator-overview-and-deletion).
+
 ## Coordinates
 
 - Default unit: **iOS points**, origin at the top-left of the screen in portrait (the iPhone 17 Pro is 402×874).

@@ -39,6 +39,7 @@ Use `Content-Type: application/json` for JSON mutations. Ordinary request bodies
 | `buildCatalog` | `version:1`, `enabled`, `registrationCreatesSimulator:false`, `scopeFilters`, `provenance:"caller_reported"`, `handoff` |
 | `buildCatalog.handoff` | `artifactRoots` absolute server-host paths, `layout`, `format:"ios-simulator-app-directory"` |
 | `buildCleanup` | `version:1`, `path:"/api/storage"`, `uiPath:"/storage"`, `ageDays:14`, `automaticDeletion:false`, `scope:"registered_staged_copies_only"`, `retainsHistory:true` |
+| `simulatorCleanup` | `version:1`, `path:"/api/simulators"`, `uiPath:"/machines"`, `fleetPath:"/api/fleet"`, `staleDays:7`, `automaticDeletion:false`, `scope:"shut_down_devices_in_default_set"`, `confirmation:"expected_last_used_at"` |
 | `lifecycle` | `enabled`, `sameHostArtifacts:true`, `artifactRootsConfigured`, `freshDeviceOnly:true`, `autoResume:"queued_only"`, `scopedViewerGrants:false`, `readiness`, `limits` |
 | `storage` | Disk snapshot below, or null when unavailable from the adapter |
 | `toolchain` | `developerDir`, `xcode`, `coreSimulator`, `helperDigest`, `architecture`; can be null with `toolchainError` |
@@ -67,6 +68,12 @@ Every accepted mutation below returns **202**, including an exact replay whose o
 | POST | `/api/operations/:id/cancel` | `{requestId}`; mutation envelope for the **existing** operation |
 | POST | `/api/portals/:id/stop` | `{requestId,mode:"stream"}` or `"shutdown"`; envelope for a **new** operation |
 | GET | `/api/storage` | Storage overview below |
+| GET | `/api/simulators` | [Simulator overview](#simulator-overview-and-deletion) for this host |
+| POST | `/api/simulators/:udid/delete` | `{requestId,expectedLastUsedAt,confirm:true}`; mutation envelope with `simulator`, or `portal` for a preview's own device |
+| GET | `/api/fleet` | [Machines](#machines-on-the-tailnet): `{self,machines,discovery}` |
+| GET | `/api/fleet/:machine/simulators` | That machine's simulator overview; `self` means this host |
+| POST | `/api/fleet/:machine/simulators/:udid/delete` | Same body and envelope as the local route, relayed to that machine |
+| GET | `/api/fleet/:machine/operations/:id` | `{operation}` from that machine |
 
 List pages default to 25, maximum 100. Preserve the exact filter set when following `nextCursor` in `after`. Null means exhausted. Build queries reject unknown filters; portal queries only read the documented filters, so clients must validate their own spelling. A build detail's associated portals are only its first page: continue via `/api/portals?buildId=<id>&after=<nextPortalCursor>`. Lists are retained history, including failed/deleted builds, not a selection or a newest-first promise.
 
@@ -81,6 +88,7 @@ String length limits use JavaScript UTF-16 code units. Omit optional request fie
 - Registered `source`: optional `revision`, `configuration`, `target` (nonblank strings, maximum 256), `workingTree` (`clean`, `dirty`, `unknown`; default `unknown`). These remain caller-reported.
 - Start: required `requestId`, `name`, exact `deviceType` and `runtime` (nonblank, maximum 200), and **either** `buildId` **or** `appPath` with optional `source:{reference,revision}` (strings, maximum 256). `buildId` plus either `appPath` or `source` is rejected.
 - Delete: review current `artifact.digest` and send it unchanged as `expectedDigest`; use JSON null only for an unstaged build without a digest. `confirm` must be boolean true. A candidate's age is not confirmation.
+- Simulator delete: the exact UDID in the path (normalized to uppercase), and the reviewed row's `lastUsedAt` sent unchanged as `expectedLastUsedAt` (JSON null when it was null). `confirm` must be boolean true. Staleness is not confirmation.
 
 ### Mutation envelope
 
@@ -91,8 +99,9 @@ String length limits use JavaScript UTF-16 code units. Omit optional request fie
   buildId: UUID | null,
   operationId: UUID,
   operation: Operation,
-  portal?: Portal,            // portal operations
+  portal?: Portal,            // portal operations, including deleting a preview's own device
   build?: Build,              // registration / cleanup
+  simulator?: SimulatorRecord, // deleting a device SimPortal did not create
   statusPath: "/api/operations/<operation-id>",
   eventsPath: "/api/operations/<operation-id>/events"
 }
@@ -106,7 +115,8 @@ There is no outer `ok` field for lifecycle/catalog results. Replayed responses c
 |---|---|
 | `id`, `serverId`, `requestId` | UUID strings |
 | `portalId`, `buildId` | UUID or null |
-| `kind` | `register_build`, `start`, `stop`, `delete_build` |
+| `udid` | Present on `delete_simulator` operations: the exact device |
+| `kind` | `register_build`, `start`, `stop`, `delete_build`, `delete_simulator` |
 | `status` | `queued`, `running`, `cancel_requested`, `succeeded`, `failed`, `cancelled`, `interrupted`, `outcome_unknown` |
 | `step` | Current/last step name or null, not necessarily an in-flight step |
 | `createdAt`, `updatedAt`, `cancelRequestedAt` | ISO timestamps; cancellation timestamp can be null |
@@ -123,6 +133,7 @@ Step states: `pending`, `running`, `succeeded`, `failed`, `skipped`, `unknown`. 
 - Start: `validating`, `staging_app`, `creating_simulator`, `booting`, `installing`, `launching`, `checking_stream`. For registered builds, `staging_app` reuses the registered receipt/bytes rather than copying them again.
 - Stop: `releasing_stream`, then `shutting_down` only for shutdown mode.
 - Delete: `deleting_build`.
+- Delete simulator: `deleting_simulator`.
 
 Terminal operations are `succeeded`, `failed`, `cancelled`, `interrupted`, `outcome_unknown`. Terminal does not mean successful or effect-free. Unknown future states must never be promoted to success. Decode step receipts as extensible objects rather than requiring every step to share one shape. Intent precedes effects; receipt precedes progress publication.
 
@@ -139,7 +150,7 @@ Artifact fields: `bundleId`, app `version` and `build` strings, `platform:"iPhon
 A portal has `id`, `serverId`, `name`, uniquely tagged `simulatorName`, nullable `buildId`/`scope`, reported `source`, `createdAt`, `updatedAt`, `status`, `operationId`, `startOperationId`, nullable `udid`, `artifact`, `device`, `toolchain`, `viewerPath`, `readyReceipt`, and `owned:true`.
 
 - `device` is the selected `{type,runtime}`, not a current inventory observation. Registered artifacts additionally identify `registeredBuildId` on the portal's artifact.
-- Portal status can be `queued`, a start/stop step, `ready`, `stopping`, `stream_released`, `stopped`, or an operation failure/cancellation/interruption state. `operationId` changes for a stop; `startOperationId` does not.
+- Portal status can be `queued`, a start/stop step, `ready`, `stopping`, `stream_released`, `stopped`, `delete_queued`, `deleting_simulator`, `simulator_deleted`, or an operation failure/cancellation/interruption state. `operationId` changes for a stop and for a deletion of the preview's device; `startOperationId` does not. `simulator_deleted` is final: its device and app data are gone, `udid` is kept as history, and a stop is refused with `simulator_deleted`. A refused deletion attempt restores the previous status and `operationId`; `simulatorDeletionOperationId` names the latest attempt either way.
 - HTTP projections add `links:{path,local,tailnet}` or null. `tailnet` can be null. Portal `viewerPath` is `/d/<exact-udid>`. Prefer it to legacy device links that use mutable slugs.
 - `readyReceipt` includes `checkedAt`, `kind:"encoded_h264_keyframe"`, `observedAt`, `width`, `height`, `clientDisplayed:false`, `appProcess:{pid,observedAt}`. It is historical boot/install/launch/frame/process evidence, not an assertion about a particular app screen or current health.
 - Detail responses separately return `observation:{observedAt,deviceState,inventoryError,helperReady,viewerCount,lastFrameAt,clientDisplayed:null}`. Missing data can be null. Frame times and observation times are ISO timestamps. A static screen need not produce fresh frames continuously.
@@ -162,6 +173,44 @@ A portal has `id`, `serverId`, `name`, uniquely tagged `simulatorName`, nullable
 ```
 
 The overview omits deleted copies but reports their record count. `managedBytes` is the sum of known logical sizes; check `sizesComplete`. A missing owned directory can have `size:{bytes:0,entries:0,present:false}`; that is not a successful registration. Eligibility is advisory and rechecked on cleanup. Active/uncertain operations and booted/streaming previews protect bytes. Cleanup works below the staging floor and retains history, intake output and devices/data.
+
+### Simulator overview and deletion
+
+`GET /api/simulators` lists every device in this host's default CoreSimulator set, including unavailable ones, from a fresh `simctl` listing:
+
+```text
+{
+  machine: {id, name, tailnetUrl, version}, serverId, observedAt,
+  staleDays: 7, automaticDeletion: false, disk: DiskSnapshot | null,
+  totals: {count, bytes, bootedCount, staleCount, staleBytes, sizesComplete},
+  simulators: [{
+    udid, name, state, available, availabilityError, deviceType, runtime, family,
+    dataBytes, logBytes, createdAt, lastUsedAt, lastActivityAt, idleDays,
+    pinned, aliases, focused, streaming, viewers,
+    owner: {kind:"simportal_preview", portalId, name, status, buildId, scope} | null,
+    deletion: {operationId, status, error} | null,
+    stale, staleReason: "unused" | "unavailable" | null,
+    deletable, blockers: string[]
+  }]
+}
+```
+
+- `machine.id` is this host's tailnet name, or `local` without Tailscale. `name` is the tailnet host name when known.
+- `dataBytes` is CoreSimulator's reported data size and can be null; physical reclaim can differ. `createdAt` is the device directory's birth time. `lastActivityAt` is the later of `lastUsedAt` and SimPortal's own recent use, falling back to `createdAt`.
+- **Stale** means shut down, not pinned, not protected, and either unused for `staleDays` or unable to boot because its runtime is gone. It is a suggestion; nothing expires automatically.
+- `blockers` explain why `deletable` is false: not `Shutdown`, an active stream, a preview operation in progress, or a deletion already running. They are rechecked at acceptance and again immediately before the effect.
+
+`POST /api/simulators/:udid/delete` is a durable, confirmed, uncancellable operation (`kind:"delete_simulator"`, one `deleting_simulator` step). Acceptance refuses a missing device (`not_found`), a device whose `lastUsedAt` no longer matches the reviewed value (`simulator_changed`), and a protected device (`simulator_in_use`). The effect runs `simctl delete` for that one UDID and then confirms from a fresh listing that it is gone; a device still listed is `deletion_unconfirmed`. A device already gone when the step runs succeeds with `alreadyAbsent:true`. Success removes aliases, pins, recents and focus that named the device. It never deletes saved builds, intake output, Xcode caches or runtimes. A restart during the effect is `outcome_unknown` and is never replayed; if the device is still listed, a new separately confirmed request may be made.
+
+For a device a preview created, the operation is the portal's (see portal statuses above). For any other device, `simulator` is a retained record `{udid, serverId, name, createdAt, updatedAt, status, operationId, observed, previousOperationIds, simulatorDeletedAt?, simulatorDeletionReceipt?}`. The deletion receipt is `{checkedAt, udid, removed, alreadyAbsent, observedBytesBefore}`. The first recorded simulator deletion moves the ledger to schema 4, which older servers refuse to open.
+
+### Machines on the tailnet
+
+`GET /api/fleet` returns `{self, machines, discovery}`. `self` is this host's `machine` object. Each entry in `machines` is another Mac running SimPortal: `{id, name, url, version, configured, online, lastSeenAt}`, where `id` is its tailnet host name and `url` its private HTTPS origin. Machines seen in the last 30 days stay listed with `online:false`. `?refresh=1` repeats discovery, which is otherwise cached for five minutes.
+
+Discovery reads `tailscale status`, keeps online macOS peers owned by this Mac's owner (tagged devices carry no identity), and probes the public `/api/health` route on `fleet.ports` plus `tailscale.httpsPort`, 8530 and 8531. `fleet.peers` adds explicit `https://host:port` origins and `fleet.discover:false` turns probing off. `discovery` reports the effective settings.
+
+The `/api/fleet/:machine/...` routes act on `self` (or this host's own tailnet name) directly. For another machine, the ID selects a discovered, online record, and this server sends the request to that machine's `tailscale serve` origin. The peer authenticates this Mac's owner by tailnet identity; no token, cookie or other credential is forwarded. Deleting on another machine additionally requires an owner-level session here: the service token, a signed-in browser, or this Mac's owner by tailnet identity. Retries use the same saved `requestId`, which the peer deduplicates. Peer failures are 502s with `machine_unreachable`, `machine_unauthorized` (the peer did not accept this Mac's identity), `machine_misconfigured`, `machine_offline` or `machine_invalid_response`, so a peer's 401 is never mistaken for this browser being signed out. An unknown machine ID is `machine_not_found` (404) and is never used as an address.
 
 ## Operation SSE
 
@@ -198,6 +247,8 @@ Synchronous API errors normally use `{ "error": "message", "code": "optional_mac
 | 409 `request_conflict`, `build_conflict` | Reload saved payload/identity; a fresh UUID is not a workaround for an uncertain previous action |
 | 409 `build_not_ready`, `build_changed`, `build_in_use` | Refresh exact build/operation and inspect blockers |
 | 409 `operation_active`, `operation_terminal`, `device_unknown`, `not_cancellable` | Respect the operation state and retained-device evidence |
+| 409 `simulator_changed`, `simulator_in_use`, `simulator_deleted` | Refresh the simulator overview and review again; a deleted preview device cannot be stopped or reused |
+| 403 `owner_required`; 404 `machine_not_found`; 502 `machine_*` | Act on another Mac only as this Mac's owner; rediscover machines; open that Mac's SimPortal when its identity check fails |
 | 429 `queue_full`, `ledger_full`, `too_many_observers` | Bounded wait with same request/payload, poll instead of subscribing, or operator-directed retention maintenance. No silent eviction |
 | 503 `ledger_unavailable` | Stop mutations and reconcile the host; never delete locks or reset the ledger |
 | Lost mutation response | Resend the identical method/path/body with the same `requestId`; no new logical operation |

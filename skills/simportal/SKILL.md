@@ -117,6 +117,8 @@ Use `--digest none` / JSON null only for a reviewed unstaged build without a dig
 
 Cleanup removes only the registered managed copy. It preserves input output, DerivedData, runtimes, simulator devices/app data and history. Active/uncertain operations and booted/streaming previews are protected. Logical bytes do not guarantee physical disk recovery. An empty managed catalog cannot clean unrelated disk usage, and deleting copies does not free history/receipt slots.
 
+Simulator devices are a separate, person-driven cleanup. `simportal simulators --stale --json` lists devices shut down and unused for 7+ days, with sizes and blockers; the browser's **Machines** page shows every SimPortal Mac on the tailnet. Point the user there. Delete a device only when the user explicitly confirms that exact simulator, with `simulators delete '<udid>' --request-id '<saved-uuid>' --last-used '<reviewed lastUsedAt|none>' --confirm --json`, and watch the operation. Its app data is gone afterwards; saved builds remain.
+
 ## Host safety and scope
 
 Do not erase devices, delete unrelated files, lower disk limits, change global Xcode, install runtimes, kill shared simulator services or weaken signing/security to force a preview. New Xcode initialization/runtime imports can interrupt **all** booted devices; coordinate maintenance separately. Real native self-tests need an owned throwaway simulator and crash checks, not the user's long-running devices.

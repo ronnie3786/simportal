@@ -310,6 +310,53 @@ code, .mono { font-family: var(--mono); font-size: 0.82em; }
 .storage-empty .glyph { color: var(--ledge-edge); margin-bottom: 8px; }
 .storage-empty p { margin: 0; font-size: 12px; }
 
+/* Machines: every SimPortal Mac, its disk and its simulators. Stale is a quiet amber, not an alarm. */
+.machines-page { max-width: 1180px; }
+.storage-metrics small { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; }
+.storage-metrics .is-stale strong { color: var(--accent); }
+.machine-card { margin: 24px 0; padding: 24px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-m); box-shadow: var(--shadow); }
+.machine-card.is-offline { background: transparent; box-shadow: none; border-style: dashed; }
+.machine-card[aria-busy='true'] .machine-head .led { background: var(--tape); animation: blink 1.2s ease-in-out infinite; }
+.machine-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.machine-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.machine-title h2 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.4px; overflow-wrap: anywhere; }
+.machine-host { font: 10px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.machine-disk { display: grid; gap: 7px; min-width: 220px; font-size: 11px; color: var(--muted); text-align: right; }
+.machine-disk b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.machine-summary { margin: 14px 0 0; color: var(--muted); font-size: 12px; }
+.machine-card .storage-warning { margin: 16px 0 0; }
+.machine-card .storage-warning a { color: inherit; font-weight: 550; }
+.sim-group { margin-top: 22px; }
+.group-head, .sim-group.more summary { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.group-head h3, .group-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.2px; }
+.group-size { font: 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.group-head { flex-wrap: wrap; row-gap: 8px; }
+.group-head h3 { white-space: nowrap; }
+.sim-group.more { border-top: 1px solid var(--line-soft); margin-top: 18px; }
+.sim-group.more summary { cursor: pointer; list-style: none; margin-bottom: 0; padding: 14px 0 2px; color: var(--ink-2); }
+.sim-group.more summary::-webkit-details-marker { display: none; }
+.sim-group.more summary .glyph { margin-left: auto; color: var(--muted); transition: transform 150ms; }
+.sim-group.more summary .glyph svg { width: 15px; height: 15px; }
+.sim-group.more[open] summary { margin-bottom: 12px; }
+.sim-group.more[open] summary .glyph { transform: rotate(90deg); }
+.sim-row { display: grid; grid-template-columns: 34px minmax(0, 2.2fr) minmax(0, 1.1fr) 76px auto; align-items: center; gap: 16px; padding: 12px 18px; border-bottom: 1px solid var(--line-soft); }
+.sim-row:last-child { border-bottom: 0; }
+.sim-row:hover { background: color-mix(in srgb, var(--bench-2) 55%, var(--panel)); }
+.sim-identity { min-width: 0; display: grid; gap: 2px; }
+.sim-identity .name { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-meta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+.sim-tags:empty { display: none; }
+.sim-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font-size: 10px; line-height: 1.5; color: var(--ink-2); background: var(--bench-2); border-radius: 5px; padding: 1px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sim-tag.live { color: var(--live); background: color-mix(in srgb, var(--live) 10%, var(--panel)); }
+.sim-tag.warn { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--panel)); }
+.sim-tags .alias { margin-left: 0; }
+.sim-usage { color: var(--muted); font-size: 12px; }
+.sim-row.is-stale .sim-usage { color: var(--accent); }
+.sim-size { font: 11px var(--mono); color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-row .actions { display: flex; justify-content: flex-end; min-width: 84px; }
+.device-type-icon.is-live { color: var(--live); background: color-mix(in srgb, var(--live) 10%, var(--panel)); }
+
 @media (min-width: 861px) and (max-width: 1150px) {
   .topbar { gap: 14px; }
   .net { display: none; }
@@ -363,6 +410,15 @@ code, .mono { font-family: var(--mono); font-size: 0.82em; }
   .stage { padding: 12px 10px calc(12px + env(safe-area-inset-bottom)); }
   .viewer-bar > .btn.quiet.icon:last-child { display: none; }
   .storage-page .page-heading h1 { font-size: 32px; }
+  .machines-page .page-heading h1 { font-size: 32px; }
+  .machine-card { padding: 18px; }
+  .machine-disk { min-width: 0; width: 100%; text-align: left; }
+  .sim-row { grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-areas: 'icon id size' 'icon usage actions'; gap: 4px 12px; padding: 12px 14px; }
+  .sim-row > .device-type-icon { grid-area: icon; align-self: start; width: 30px; height: 34px; }
+  .sim-identity { grid-area: id; }
+  .sim-usage { grid-area: usage; font-size: 11px; align-self: center; }
+  .sim-size { grid-area: size; align-self: start; padding-top: 2px; }
+  .sim-row .actions { grid-area: actions; min-width: 0; }
 }
 @media (max-width: 540px) {
   .topbar { gap: 7px; }
@@ -421,6 +477,13 @@ code, .mono { font-family: var(--mono); font-size: 0.82em; }
   .storage-metrics strong { margin: 0; font-size: 27px; letter-spacing: -.8px; }
   .storage-metrics span { font-size: 10px; }
   .storage-page .page-heading h1 { font-size: 29px; }
+  .machines-page .page-heading h1 { font-size: 29px; }
+  .storage-metrics section { flex-wrap: wrap; }
+  .storage-metrics small { flex-basis: 100%; margin-top: 2px; }
+  .machine-card { padding: 16px; margin: 18px -4px; }
+  .machine-title h2 { font-size: 17px; }
+  .sim-row { padding: 12px 10px; }
+  .sim-row .btn.small { min-height: 38px; }
   .build-card { padding: 20px; }
   .build-actions .btn { min-height: 42px; }
   .section-head h2 { font-size: 17px; }
