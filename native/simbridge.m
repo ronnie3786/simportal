@@ -128,12 +128,28 @@ static NSString *developerDir(void) {
   return out.length ? out : @"/Applications/Xcode.app/Contents/Developer";
 }
 
+static NSString *gSimulatorKitPath;
+
+/** SimulatorKit lives in Developer/Library/PrivateFrameworks up to Xcode 26 and in SharedFrameworks from Xcode 27. */
+static NSString *simulatorKitPath(void) {
+  NSString *dev = developerDir();
+  NSArray *candidates = @[
+    [dev stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"],
+    [dev stringByAppendingPathComponent:@"../SharedFrameworks/SimulatorKit.framework/SimulatorKit"],
+  ];
+  for (NSString *path in candidates) {
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) return path.stringByStandardizingPath;
+  }
+  return nil;
+}
+
 static NSString *loadFrameworks(void) {
   if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW)) {
     return [NSString stringWithFormat:@"CoreSimulator: %s", dlerror()];
   }
-  NSString *sk = [developerDir() stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
-  void *h = dlopen(sk.fileSystemRepresentation, RTLD_NOW);
+  gSimulatorKitPath = simulatorKitPath();
+  if (!gSimulatorKitPath) return [NSString stringWithFormat:@"SimulatorKit not found in %@", developerDir()];
+  void *h = dlopen(gSimulatorKitPath.fileSystemRepresentation, RTLD_NOW);
   if (!h) return [NSString stringWithFormat:@"SimulatorKit: %s", dlerror()];
   gIndigoMouse = (IndigoMouseFn)dlsym(h, "IndigoHIDMessageForMouseNSEvent");
   gIndigoButton = (IndigoButtonFn)dlsym(h, "IndigoHIDMessageForButton");
@@ -800,8 +816,7 @@ static int doctor(void) {
   check(@"frameworks", err == nil, err ?: @"CoreSimulator and SimulatorKit load");
 
   if (!err) {
-    NSString *skPath = [dev stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
-    NSData *bin = [NSData dataWithContentsOfFile:skPath options:NSDataReadingMappedIfSafe error:nil];
+    NSData *bin = [NSData dataWithContentsOfFile:gSimulatorKitPath options:NSDataReadingMappedIfSafe error:nil];
     for (NSUInteger i = 0; i < sizeof(kExpectedPrototypes) / sizeof(kExpectedPrototypes[0]); i++) {
       NSString *expected = kExpectedPrototypes[i];
       NSString *fn = [[expected componentsSeparatedByString:@"("][0] componentsSeparatedByString:@"*"].lastObject;
@@ -851,7 +866,7 @@ static int doctor(void) {
     @"developerDir": dev,
     @"xcode": [NSString stringWithFormat:@"%@ (%@)", xcodeVersion ?: @"?", xcodeBuild ?: @"?"],
     @"coreSimulator": coreSimVersion ?: @"?",
-    @"verifiedAgainst": @"Xcode 26.2 (17C52)",
+    @"verifiedAgainst": @"Xcode 26.2 (17C52) / iOS 26.2; Xcode 27.2 beta (27B5019j) / iOS 26.2 and 27.0 (24A434); see README for host caveat",
     @"checks": checks,
     @"frameworks": err ?: @"ok",
   };

@@ -37,6 +37,23 @@ Drive (all accept -s/--sim <sim>; coordinates are iOS points unless --pixels/--n
   install <path.app|.zip> [--launch]
   appearance <dark|light>              boot <sim> [--no-wait]   shutdown <sim>
 
+Durable portals (compiled simulator apps on this host; configure lifecycle.artifactRoots)
+  capabilities [--json]              includes approved artifact roots and disk admission
+  storage [--json]                           Machine disk space, managed builds and 14-day cleanup candidates
+  build delete <id> --request-id <uuid> --digest <digest|none> --confirm [--json]
+                                            Delete managed copy only; never simulator data or intake output
+  build register --build-id <uuid> --app <path.app> --name <name> --project <id> --feature <id> --session <id> --checkpoint <id> --request-id <uuid> [--label text] [--revision rev] [--working-tree clean|dirty|unknown] [--configuration name] [--target name] [--json]
+  build list [--project id] [--feature id] [--session id] [--checkpoint id] [--after id] [--limit n] [--json]
+  build status <build-id> [--json]
+  portal start (--app <path.app> | --build-id <uuid>) --name <name> --type <exact-id> --runtime <exact-id> --request-id <uuid> [--reference ref] [--revision rev] [--json]
+  portal list [--build-id uuid] [--reference ref] [--after id] [--limit n] [--json]
+  portal status <portal-id> [--json]
+  portal stop <portal-id> --request-id <uuid> [--mode stream|shutdown] [--json]
+  operation status <operation-id> [--json]
+  operation watch <operation-id> [--after sequence] [--timeout seconds] [--jsonl]
+  operation cancel <operation-id> --request-id <uuid> [--json]
+  Reuse the same request ID and payload after a lost response. Watching never owns/cancels work.
+
 Run it
   start | stop | status                background server (auto-started by any command)
   serve [--port n]                     run the server in the foreground
@@ -51,7 +68,7 @@ Add --json to any command for machine-readable output.`;
 
 // --- args ------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['keep', 'json', 'booted', 'all', 'browser', 'no-boot', 'no-wait', 'pixels', 'normalized', 'jpeg', 'submit', 'launch', 'first', 'boot', 'quiet', 'help', 'h']);
+const BOOL_FLAGS = new Set(['confirm', 'keep', 'json', 'jsonl', 'booted', 'all', 'browser', 'no-boot', 'no-wait', 'pixels', 'normalized', 'jpeg', 'submit', 'launch', 'first', 'boot', 'quiet', 'help', 'h']);
 function parseArgs(argv) {
   const pos = [];
   const flags = {};
@@ -118,6 +135,73 @@ const num = (v, name) => {
 // --- commands --------------------------------------------------------------
 
 const commands = {
+  async storage() {
+    const r = await api('GET', '/api/storage');
+    out(JSON.stringify(r, null, 2), r);
+  },
+
+  async capabilities() {
+    const r = await api('GET', '/api/capabilities');
+    out(JSON.stringify(r, null, 2), r);
+  },
+
+  async build() {
+    const [action, id] = pos;
+    let r;
+    if (action === 'register') {
+      for (const f of ['build-id', 'app', 'name', 'project', 'feature', 'session', 'checkpoint', 'request-id']) if (!flags[f]) fail(`build register requires --${f}`);
+      r = await api('POST', '/api/builds', { requestId: flags['request-id'], buildId: flags['build-id'], name: flags.name, appPath: path.resolve(flags.app), scope: { projectId: flags.project, featureId: flags.feature, sessionId: flags.session, checkpointId: flags.checkpoint, checkpointLabel: flags.label }, source: { revision: flags.revision, workingTree: flags['working-tree'], configuration: flags.configuration, target: flags.target } });
+    } else if (action === 'list') {
+      const q = new URLSearchParams();
+      for (const [flag, field] of Object.entries({ project: 'projectId', feature: 'featureId', session: 'sessionId', checkpoint: 'checkpointId', after: 'after', limit: 'limit' })) if (flags[flag]) q.set(field, flags[flag]);
+      r = await api('GET', `/api/builds?${q}`);
+    } else if (action === 'status' && id) r = await api('GET', `/api/builds/${encodeURIComponent(id)}`);
+    else if (action === 'delete' && id && pos.length === 2 && flags['request-id'] && (flags.confirm === true || flags.confirm === 'true') && flags.digest) {
+      r = await api('POST', `/api/builds/${encodeURIComponent(id)}/delete`, { requestId: flags['request-id'], expectedDigest: flags.digest === 'none' ? null : flags.digest, confirm: true });
+    } else fail('usage: simportal build register|list|status|delete (delete requires --request-id, --digest <digest|none>, --confirm; see --help)');
+    out(JSON.stringify(r, null, 2), r);
+  },
+
+  async portal() {
+    const [action, id] = pos;
+    let r;
+    if (action === 'start') {
+      for (const f of ['name', 'type', 'runtime', 'request-id']) if (!flags[f]) fail(`portal start requires --${f}`);
+      if (!!flags.app === !!flags['build-id']) fail('portal start requires exactly one of --app or --build-id');
+      if (flags['build-id'] && (flags.reference || flags.revision)) fail('Registered build provenance cannot be replaced; omit --reference/--revision');
+      r = await api('POST', '/api/portals', { requestId: flags['request-id'], name: flags.name, deviceType: flags.type, runtime: flags.runtime, ...(flags['build-id'] ? { buildId: flags['build-id'] } : { appPath: path.resolve(flags.app), source: { reference: flags.reference, revision: flags.revision } }) });
+    } else if (action === 'list') {
+      const query = new URLSearchParams();
+      for (const f of ['reference', 'after', 'limit']) if (flags[f]) query.set(f, flags[f]);
+      if (flags['build-id']) query.set('buildId', flags['build-id']);
+      r = await api('GET', `/api/portals?${query}`);
+    } else if (action === 'status' && id) r = await api('GET', `/api/portals/${encodeURIComponent(id)}`);
+    else if (action === 'stop' && id && flags['request-id']) r = await api('POST', `/api/portals/${encodeURIComponent(id)}/stop`, { requestId: flags['request-id'], mode: flags.mode || 'stream' });
+    else fail('usage: simportal portal start|list|status|stop (see --help)');
+    out(JSON.stringify(r, null, 2), r);
+  },
+
+  async operation() {
+    const [action, id] = pos;
+    if (!id) fail('operation requires an exact operation ID');
+    const route = `/api/operations/${encodeURIComponent(id)}`;
+    if (action === 'watch') {
+      const { watchOperation } = await import('../lib/operation-client.js');
+      const result = await watchOperation(id, { after: Number(flags.after || 0), timeoutMs: Number(flags.timeout || 300) * 1000, onEvent: (event) => {
+        process.stdout.write(flags.jsonl || JSON_OUT ? JSON.stringify(event) + '\n' : `${event.sequence} ${event.data.status} ${event.data.step || ''}: ${event.data.detail || 'snapshot reset'}\n`);
+      } });
+      if (flags.jsonl || JSON_OUT) process.stdout.write(JSON.stringify(result) + '\n');
+      else if (result.timedOut) out(`Watch timed out at event ${result.lastEventId}; the server operation was NOT cancelled.`);
+      process.exitCode = result.timedOut ? 3 : ['failed', 'interrupted', 'outcome_unknown'].includes(result.status) ? 1 : 0;
+      return;
+    }
+    let r;
+    if (action === 'status') r = await api('GET', route);
+    else if (action === 'cancel' && flags['request-id']) r = await api('POST', `${route}/cancel`, { requestId: flags['request-id'] });
+    else fail('usage: simportal operation status|watch|cancel <id> (cancel requires --request-id)');
+    out(JSON.stringify(r, null, 2), r);
+  },
+
   async list() {
     const q = new URLSearchParams();
     if (pos[0]) q.set('q', pos.join(' '));
@@ -440,7 +524,8 @@ const commands = {
     } catch {
       add('Xcode', false, 'xcodebuild not found');
     }
-    add('Node', Number(process.versions.node.split('.')[0]) >= 22, process.version);
+    const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+    add('Node', nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13), `${process.version} (requires 22.13+)`);
     if (!fs.existsSync(HELPER_PATH)) add('Helper', false, `not built; run ${path.join(ROOT, 'native/build.sh')}`);
     else {
       const r = helperDoctor();

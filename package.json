@@ -10,10 +10,12 @@
   "scripts": {
     "build": "native/build.sh",
     "start": "node bin/simportal.js serve",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "skill:sync": "node scripts/skill-bundle.js --sync",
+    "skill:check": "node scripts/skill-bundle.js --check"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "os": [
     "darwin"
