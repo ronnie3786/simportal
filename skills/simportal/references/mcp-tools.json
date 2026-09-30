@@ -1,0 +1,723 @@
+{
+  "server": "simportal",
+  "simPortalProtocolVersion": 1,
+  "tools": [
+    {
+      "name": "get_capabilities",
+      "description": "Discover server identity, pinned Xcode, exact compatible runtime/device IDs and durable portal limits. Compiles nothing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "get_storage",
+      "description": "Read machine volume capacity/free space, measured managed-build sizes and candidates at least 14 days old. Never deletes automatically. Size is logical bytes, not guaranteed physical recovery. Does not scan intake, DerivedData or simulator data.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "delete_build",
+      "description": "Only with explicit user authorization: irreversibly delete one reviewed managed build copy. Retain/reuse request_id and expected_digest from get_storage (null when unstaged) after a lost response. Protects active/uncertain operations and booted previews. Does not delete intake output, simulator devices/data or history. Observe returned operation; accepted is not success.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "expected_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "build_id",
+          "request_id",
+          "expected_digest",
+          "confirm"
+        ]
+      }
+    },
+    {
+      "name": "register_build",
+      "description": "Save an immutable checkpoint build without creating/booting a simulator. Discover allowed roots with get_capabilities. Provide stable project/feature IDs, producing session, checkpoint and fresh build/request UUIDs. Associations and source revision are caller-reported, not workflow authorization. Retain IDs and poll/watch the returned operation until ready.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "build_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "app_path": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "feature_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "checkpoint_label": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "working_tree": {
+            "type": "string",
+            "enum": [
+              "clean",
+              "dirty",
+              "unknown"
+            ]
+          },
+          "configuration": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "build_id",
+          "name",
+          "app_path",
+          "project_id",
+          "feature_id",
+          "session_id",
+          "checkpoint_id"
+        ]
+      }
+    },
+    {
+      "name": "list_builds",
+      "description": "List saved checkpoint builds, with exact project/feature/session/checkpoint filters and pagination. Multiple builds may belong to one checkpoint or session. Never assume the newest is the selected build.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "feature_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "checkpoint_id": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "get_build",
+      "description": "Get an exact saved build with its staging receipt, immutable digest, reported provenance and associated previews. Registration readiness does not imply a running simulator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "build_id"
+        ]
+      }
+    },
+    {
+      "name": "start_portal",
+      "description": "Start a durable fresh simulator preview using exactly one of ready build_id or an allowed same-host app_path. Returns immediately. Reuse the SAME request_id/payload after a lost response. Registered build provenance cannot be overridden. Does not compile, change focus or download runtimes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "build_id": {
+            "type": "string"
+          },
+          "app_path": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string",
+            "description": "Exact ID from get_capabilities."
+          },
+          "runtime": {
+            "type": "string",
+            "description": "Exact installed runtime ID."
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "name",
+          "device_type",
+          "runtime"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "app_path"
+            ]
+          },
+          {
+            "required": [
+              "build_id"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "get_portal",
+      "description": "Read a portal by stable ID, exact owned UDID, artifact digest, historical readiness, current observed health and credential-free viewer link.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portal_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "portal_id"
+        ]
+      }
+    },
+    {
+      "name": "list_portals",
+      "description": "List retained portals, optionally filtered by exact build_id or caller reference. Follow nextCursor with after.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "get_operation",
+      "description": "Poll a durable operation with per-step receipts and indeterminate progress. outcome_unknown requires reconciliation, not a blind new start. Polling does not own or cancel work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id"
+        ]
+      }
+    },
+    {
+      "name": "cancel_operation",
+      "description": "Persist a cancellation request with a new UUID. cancel_requested is not cancelled: current effects must settle first. Retains the app/device and never deletes or rolls back data.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_id",
+          "request_id"
+        ]
+      }
+    },
+    {
+      "name": "stop_portal",
+      "description": "Explicit durable stop after the prior operation settles. stream disconnects current viewers/releases the helper, but later viewers may reconnect. shutdown also shuts down only the exact owned simulator; never erases/deletes it. Reuse request_id after a lost response.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portal_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "stream",
+              "shutdown"
+            ]
+          }
+        },
+        "required": [
+          "portal_id",
+          "request_id"
+        ]
+      }
+    },
+    {
+      "name": "list_simulators",
+      "description": "List iOS simulators on the host, focused and booted first. Use this to pick a simulator before other tools.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional filter words, e.g. \"ipad\", \"booted\", \"26.2\"."
+          },
+          "booted_only": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "select_simulator",
+      "description": "Focus a simulator so later tools (and the user's \"watch\" page) use it. Returns its live preview link to share with the user.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          },
+          "boot": {
+            "type": "boolean",
+            "description": "Boot it if it is shut down (default true)."
+          }
+        },
+        "required": [
+          "simulator"
+        ]
+      }
+    },
+    {
+      "name": "get_preview_url",
+      "description": "Get the browser link where the user can watch and control the simulator live. Share it at the start of a UI task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        }
+      }
+    },
+    {
+      "name": "boot_simulator",
+      "description": "Boot a simulator (waits until it is ready) and focus it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "simulator"
+        ]
+      }
+    },
+    {
+      "name": "screenshot",
+      "description": "Capture the simulator screen. The image is in iOS points, so a pixel (x, y) in it is exactly the (x, y) to pass to tap/swipe.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "jpeg",
+              "png"
+            ],
+            "description": "Default jpeg (smaller)."
+          }
+        }
+      }
+    },
+    {
+      "name": "tap",
+      "description": "Tap at (x, y) in iOS points (the screenshot tool's coordinate space). Use duration >= 0.6 for a long press.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "description": "points from the left"
+          },
+          "y": {
+            "type": "number",
+            "description": "points from the top"
+          },
+          "duration": {
+            "type": "number",
+            "description": "seconds held (default 0.06)"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ]
+      }
+    },
+    {
+      "name": "swipe",
+      "description": "Drag from (x1, y1) to (x2, y2) in points. To scroll content down, swipe upward (y2 < y1). Short durations (0.1-0.2s) fling; longer ones (0.5s+) drag precisely.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x1": {
+            "type": "number",
+            "description": "start x"
+          },
+          "y1": {
+            "type": "number",
+            "description": "start y"
+          },
+          "x2": {
+            "type": "number",
+            "description": "end x"
+          },
+          "y2": {
+            "type": "number",
+            "description": "end y"
+          },
+          "duration": {
+            "type": "number",
+            "description": "seconds (default 0.3)"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ]
+      }
+    },
+    {
+      "name": "type_text",
+      "description": "Type text into the focused field (tap the field first). Any Unicode works. submit=true presses Return afterwards.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "submit": {
+            "type": "boolean"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "press_key",
+      "description": "Press a hardware keyboard key, optionally with modifiers. Keys: Enter, Tab, Backspace, Escape, ArrowUp/Down/Left/Right, Home, End, a-z, 0-9, F1-F12. Modifiers: cmd, shift, alt, ctrl (e.g. cmd+a selects all).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "press_button",
+      "description": "Press a hardware button: home (go to the home screen), lock, siri, side.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "button": {
+            "type": "string",
+            "enum": [
+              "home",
+              "lock",
+              "siri",
+              "side"
+            ]
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "button"
+        ]
+      }
+    },
+    {
+      "name": "open_url",
+      "description": "Open a URL or deep link (https://…, myapp://…) in the simulator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "name": "list_apps",
+      "description": "List apps installed on the simulator (user apps by default).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_system": {
+            "type": "boolean"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        }
+      }
+    },
+    {
+      "name": "launch_app",
+      "description": "Launch (or relaunch) an installed app by bundle identifier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "bundle_id"
+        ]
+      }
+    },
+    {
+      "name": "terminate_app",
+      "description": "Terminate a running app by bundle identifier.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "bundle_id"
+        ]
+      }
+    },
+    {
+      "name": "install_app",
+      "description": "Install a simulator build (.app directory or a .zip containing one) from a path on the host Mac.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "launch": {
+            "type": "boolean"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "uninstall_app",
+      "description": "Remove an installed app (and its data) from the simulator.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "bundle_id"
+        ]
+      }
+    },
+    {
+      "name": "create_simulator",
+      "description": "Create a new named simulator, e.g. one per project or build. Optionally alias and boot it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string",
+            "description": "e.g. \"iPhone 17 Pro\" (default), \"iPad Pro 13-inch (M5)\""
+          },
+          "runtime": {
+            "type": "string",
+            "description": "e.g. \"iOS 26.2\" (default: newest installed)"
+          },
+          "alias": {
+            "type": "string"
+          },
+          "boot": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "set_alias",
+      "description": "Give a simulator a short alias (e.g. \"checkout-qa\") usable anywhere a simulator selector is accepted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "alias",
+          "simulator"
+        ]
+      }
+    },
+    {
+      "name": "set_appearance",
+      "description": "Switch the simulator between light and dark mode.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "light",
+              "dark"
+            ]
+          },
+          "simulator": {
+            "type": "string",
+            "description": "Which simulator: name or fragment (\"17 pro\"), alias, UDID/prefix, \"@booted\", or omit for the focused one (what the user is watching). Ambiguous selectors return the candidate list."
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    }
+  ]
+}
