@@ -132,7 +132,7 @@ Agents can use `simportal storage --json`, `build delete ... --confirm`, or MCP 
 
 Simulators pile up: every fresh preview, QA run and Xcode test device keeps its data until someone deletes it. Open **Machines** to see every Mac on your tailnet that runs SimPortal, how much disk each has free, and each Mac's simulators with their size and when they were last used.
 
-- **Stale** means shut down and not used for **7+ days**, or unable to boot because its runtime is gone. Pinned simulators are never suggested. Stale is a suggestion; nothing is deleted automatically.
+- **Stale** means shut down and not used for **7+ days**. "Used" is the last boot, plus any time SimPortal saw the simulator running (it looks every few minutes). Pinned, aliased and focused simulators are never suggested. Stale is a suggestion; nothing is deleted automatically.
 - **Delete** one simulator, or **Delete all** of a Mac's stale ones, after a confirmation that lists what goes. Booted, streaming and in-use simulators can't be deleted, and a simulator used since you loaded the page is refused rather than deleted.
 - Deletion removes the device and its app data, like `xcrun simctl delete`, and nothing else: saved builds, Xcode caches and runtimes stay. Each deletion is a durable, retry-safe request, so a dropped connection never deletes twice.
 

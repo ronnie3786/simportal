@@ -26,6 +26,35 @@ export function usage(row) {
   return row.createdAt ? `Never used · created ${ago(row.createdAt)}` : 'Never used';
 }
 
+// Another Mac's reply is data: keep well-formed rows with safe defaults, so one odd entry
+// can't blank the page, and recompute the totals from what is shown.
+export function normalizeOverview(data) {
+  const text = (v, fallback = '') => (typeof v === 'string' ? v : fallback);
+  const stamp = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
+  const bytesOf = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const rows = (Array.isArray(data?.simulators) ? data.simulators : [])
+    .filter((r) => r && typeof r.udid === 'string' && /^[0-9A-Fa-f-]{36}$/.test(r.udid))
+    .map((r) => ({
+      udid: r.udid, name: text(r.name, 'Simulator'), state: text(r.state, 'Unknown'), family: text(r.family, 'other'),
+      available: r.available !== false, availabilityError: text(r.availabilityError) || null,
+      deviceType: { name: text(r.deviceType?.name) }, runtime: { name: text(r.runtime?.name, 'Unknown OS') },
+      dataBytes: bytesOf(r.dataBytes), createdAt: stamp(r.createdAt), lastUsedAt: stamp(r.lastUsedAt), lastActivityAt: stamp(r.lastActivityAt),
+      pinned: r.pinned === true, focused: r.focused === true, aliases: Array.isArray(r.aliases) ? r.aliases.filter((a) => typeof a === 'string') : [],
+      owner: r.owner && typeof r.owner === 'object' ? { name: text(r.owner.name), scope: r.owner.scope && typeof r.owner.scope === 'object' ? { projectId: text(r.owner.scope.projectId), featureId: text(r.owner.scope.featureId), checkpointLabel: text(r.owner.scope.checkpointLabel) } : null } : null,
+      deletion: r.deletion && typeof r.deletion.status === 'string' ? { status: r.deletion.status } : null,
+      stale: r.stale === true, deletable: r.deletable === true, blockers: Array.isArray(r.blockers) ? r.blockers.filter((b) => typeof b === 'string') : [],
+    }));
+  const sum = (list) => list.reduce((n, r) => n + (r.dataBytes || 0), 0);
+  const stale = rows.filter((r) => r.stale);
+  const disk = data?.disk && typeof data.disk === 'object' && Number.isFinite(data.disk.freeBytes) ? data.disk : null;
+  return {
+    machine: data?.machine && typeof data.machine === 'object' ? { id: text(data.machine.id), name: text(data.machine.name) } : null,
+    staleDays: Number.isInteger(data?.staleDays) && data.staleDays > 0 ? data.staleDays : 7,
+    disk, simulators: rows,
+    totals: { count: rows.length, bytes: sum(rows), bootedCount: rows.filter((r) => r.state === 'Booted').length, staleCount: stale.length, staleBytes: sum(stale), sizesComplete: rows.every((r) => r.dataBytes !== null) },
+  };
+}
+
 function deviceIcon(row) {
   return icon(row.family === 'iphone' ? 'phone' : row.family === 'ipad' ? 'tablet' : 'monitor');
 }
@@ -39,11 +68,22 @@ export function mountMachines(app) {
   const openGroups = new Set();
   app.replaceChildren(h('div', {}, topbar(), page));
 
-  function loadPending() {
-    try { pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}'); } catch { pending = {}; }
-    if (!pending || typeof pending !== 'object' || Array.isArray(pending)) pending = {};
+  // Saved requests are shared by every tab on this origin. Change one key at a time against
+  // what is stored now, so two open tabs never overwrite each other's receipts.
+  function stored() {
+    let value = {};
+    try { value = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}'); } catch {}
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
-  function persist() { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); }
+  function loadPending() { pending = stored(); }
+  function setPending(k, value) {
+    const next = stored();
+    if (value === undefined) delete next[k]; else next[k] = value;
+    localStorage.setItem(PENDING_KEY, JSON.stringify(next));
+    pending = next;
+  }
+  const onStorage = (e) => { if (e.key === PENDING_KEY) { loadPending(); draw(); } };
+  window.addEventListener('storage', onStorage);
 
   const route = (id, rest) => `/api/fleet/${encodeURIComponent(id)}${rest}`;
 
@@ -52,9 +92,9 @@ export function mountMachines(app) {
     if (!entry) return;
     entry.loading = true; draw();
     try {
-      entry.data = await api('GET', route(id, '/simulators'), undefined, { signal: AbortSignal.timeout(20000) });
+      entry.data = normalizeOverview(await api('GET', route(id, '/simulators'), undefined, { signal: AbortSignal.timeout(30000) }));
       entry.error = null;
-      if (id === 'self' && entry.data.machine) entry.info = { ...entry.info, name: entry.data.machine.name, host: entry.data.machine.id };
+      if (id === 'self' && entry.data.machine) entry.info = { ...entry.info, name: entry.data.machine.name || entry.info.name, host: entry.data.machine.id || entry.info.host };
     } catch (e) {
       entry.error = e.message;
     } finally {
@@ -99,11 +139,19 @@ export function mountMachines(app) {
       while (active && Date.now() < deadline) {
         const { operation } = await api('GET', route(item.machine, `/operations/${encodeURIComponent(item.operationId)}`), undefined, { signal: AbortSignal.timeout(15000) });
         if (TERMINAL.includes(operation.status)) {
-          delete pending[k]; persist();
-          const ok = operation.status === 'succeeded';
-          if (!ok) toast(`“${item.name}” was not deleted: ${operation.error?.message || operation.status}.`, { error: true, timeout: 9000 });
-          else if (!quiet) toast(`Deleted “${item.name}” on ${item.machineName}${item.bytes ? `, about ${bytes(item.bytes)}` : ''}.`, { timeout: 6000 });
-          return ok ? 'deleted' : 'failed';
+          setPending(k, undefined);
+          const reason = operation.error?.message || operation.status;
+          if (operation.status === 'succeeded') {
+            if (!quiet) toast(`Deleted “${item.name}” on ${item.machineName}${item.bytes ? `, about ${bytes(item.bytes)}` : ''}.`, { timeout: 6000 });
+            return 'deleted';
+          }
+          // A failed step had no effect; an interrupted or unknown one may have.
+          if (operation.status === 'failed' || operation.status === 'cancelled') {
+            toast(`“${item.name}” was not deleted: ${reason}`, { error: true, timeout: 9000 });
+            return 'failed';
+          }
+          toast(`Deleting “${item.name}” may or may not have finished: ${reason} Refresh to see whether it is still listed.`, { error: true, timeout: 12000 });
+          return 'unknown';
         }
         await new Promise((resolve) => setTimeout(resolve, 750));
       }
@@ -124,11 +172,14 @@ export function mountMachines(app) {
     if (item.operationId) return observe(k, { quiet });
     busy.add(k); draw();
     try {
-      const receipt = await api('POST', route(item.machine, `/simulators/${encodeURIComponent(item.udid)}/delete`), item.body, { signal: AbortSignal.timeout(20000) });
-      item.operationId = receipt.operationId; persist();
+      const receipt = await api('POST', route(item.machine, `/simulators/${encodeURIComponent(item.udid)}/delete`), item.body, { signal: AbortSignal.timeout(25000) });
+      setPending(k, { ...item, operationId: receipt.operationId });
     } catch (e) {
-      if (e.status >= 400 && e.status < 500) {
-        delete pending[k]; persist();
+      // SimPortal refused the request itself: nothing was accepted, so the receipt can go. A
+      // Mac that can't be found or reached, or a busy queue, says nothing about the request.
+      const definite = e.status >= 400 && e.status < 500 && e.status !== 429 && !(e.status === 404 && e.code === 'machine_not_found');
+      if (definite) {
+        setPending(k, undefined);
         toast(`“${item.name}” was not deleted: ${e.message}`, { error: true, timeout: 8000 });
         return 'refused';
       }
@@ -142,7 +193,7 @@ export function mountMachines(app) {
   }
 
   function save(machine, row) {
-    pending[key(machine.id, row.udid)] = { machine: machine.id, machineName: machine.name, udid: row.udid, name: row.name, bytes: row.dataBytes, body: { requestId: crypto.randomUUID(), expectedLastUsedAt: row.lastUsedAt ?? null, confirm: true } };
+    setPending(key(machine.id, row.udid), { machine: machine.id, machineName: machine.name, udid: row.udid, name: row.name, bytes: row.dataBytes, body: { requestId: crypto.randomUUID(), expectedLastUsedAt: row.lastUsedAt ?? null, confirm: true } });
   }
 
   async function deleteOne(machine, row) {
@@ -150,9 +201,8 @@ export function mountMachines(app) {
     if (pending[k]) return submit(k);
     const message = `Permanently delete “${row.name}” on ${machine.name}?\n\n${row.deviceType.name || 'Simulator'}, ${row.runtime.name}\n${usage(row)}\nSize: ${bytes(row.dataBytes)}\nUDID: ${row.udid}\n\nThis deletes the simulator and all of its app data. Saved builds and SimPortal history stay. This cannot be undone.`;
     if (!window.confirm(message)) return;
-    save(machine, row);
-    try { persist(); }
-    catch { delete pending[k]; toast('This browser cannot keep a retry receipt, so nothing was deleted.', { error: true }); return; }
+    try { save(machine, row); }
+    catch { toast('This browser cannot keep a retry receipt, so nothing was deleted.', { error: true }); return; }
     await submit(k);
     await loadMachine(machine.id);
   }
@@ -162,18 +212,27 @@ export function mountMachines(app) {
     const names = rows.slice(0, 10).map((r) => `• ${r.name} (${r.runtime.name}, ${bytes(r.dataBytes)})`).join('\n');
     const more = rows.length > 10 ? `\n…and ${rows.length - 10} more` : '';
     if (!window.confirm(`Permanently delete ${rows.length} stale simulator${rows.length === 1 ? '' : 's'} on ${machine.name}, about ${bytes(total)}?\n\n${names}${more}\n\nEach one is shut down and has not been used for ${fleetDays()} days or more. Their app data is deleted too. This cannot be undone.`)) return;
-    for (const row of rows) save(machine, row);
-    try { persist(); }
-    catch { for (const row of rows) delete pending[key(machine.id, row.udid)]; toast('This browser cannot keep retry receipts, so nothing was deleted.', { error: true }); return; }
-    let done = 0, freed = 0;
+    try { for (const row of rows) save(machine, row); }
+    catch {
+      for (const row of rows) try { setPending(key(machine.id, row.udid), undefined); } catch {}
+      toast('This browser cannot keep retry receipts, so nothing was deleted.', { error: true });
+      return;
+    }
+    const outcomes = { deleted: 0, failed: 0, refused: 0, unknown: 0, pending: 0, busy: 0 };
+    let freed = 0;
     for (const [index, row] of rows.entries()) {
       if (!active) return;
       notice.textContent = `Deleting ${index + 1} of ${rows.length} on ${machine.name}: ${row.name}…`;
-      if (await submit(key(machine.id, row.udid), { quiet: true }) === 'deleted') { done++; freed += row.dataBytes || 0; }
+      const outcome = await submit(key(machine.id, row.udid), { quiet: true });
+      outcomes[outcome] = (outcomes[outcome] || 0) + 1;
+      if (outcome === 'deleted') freed += row.dataBytes || 0;
     }
-    const summary = `Deleted ${done} of ${rows.length} stale simulator${rows.length === 1 ? '' : 's'} on ${machine.name}, about ${bytes(freed)}.`;
-    notice.textContent = done === rows.length ? '' : `${summary} The rest were not deleted; each has its own message.`;
-    if (done) toast(summary, { timeout: 8000 });
+    const parts = [`Deleted ${outcomes.deleted} of ${rows.length} stale simulator${rows.length === 1 ? '' : 's'} on ${machine.name}, about ${bytes(freed)}.`];
+    if (outcomes.failed + outcomes.refused) parts.push(`${outcomes.failed + outcomes.refused} ${outcomes.failed + outcomes.refused === 1 ? 'was' : 'were'} not deleted.`);
+    if (outcomes.unknown) parts.push(`${outcomes.unknown} may or may not have been deleted; refresh to check.`);
+    if (outcomes.pending + outcomes.busy) parts.push(`${outcomes.pending + outcomes.busy} ${outcomes.pending + outcomes.busy === 1 ? 'is' : 'are'} still being deleted.`);
+    notice.textContent = outcomes.deleted === rows.length ? '' : parts.join(' ');
+    if (outcomes.deleted) toast(parts[0], { timeout: 8000 });
     await loadMachine(machine.id);
   }
 
@@ -287,7 +346,10 @@ export function mountMachines(app) {
       metrics(),
       notice,
       ...(saved.length ? [h('section', { class: 'storage-pending' }, h('h2', {}, 'Saved delete requests'), saved.map(([k, p]) => h('p', {}, `${p.name} on ${p.machineName} `, h('button', { class: 'btn small', disabled: busy.has(k) || busy.has(`watch:${k}`), onclick: () => submit(k).then(() => loadMachine(p.machine)) }, p.operationId ? 'Check progress' : 'Resolve saved request'))))] : []),
-      ...order.map(machineCard),
+      ...order.map((entry) => {
+        try { return machineCard(entry); }
+        catch { return h('section', { class: 'machine-card' }, h('p', { class: 'storage-warning' }, `Couldn’t show ${entry.info.name || entry.info.id}. Refresh to try again.`)); }
+      }),
       h('p', { class: 'storage-note' }, 'Deleting a simulator removes its device and app data. It never touches saved builds, Xcode caches or runtimes. Sizes are what CoreSimulator reports; APFS can reclaim slightly more or less.'),
     );
   }
@@ -296,5 +358,5 @@ export function mountMachines(app) {
   draw();
   refresh();
   for (const [k, item] of Object.entries(pending)) if (item?.operationId) observe(k);
-  return () => { active = false; };
+  return () => { active = false; window.removeEventListener('storage', onStorage); };
 }

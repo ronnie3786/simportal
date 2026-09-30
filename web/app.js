@@ -59,11 +59,13 @@ export async function api(method, url, body, { raw = false, signal } = {}) {
     throw new Error('Sign in first.');
   }
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
+    let msg = `HTTP ${res.status}`, code = null;
     try {
-      msg = (await res.json()).error || msg;
+      const body = await res.json();
+      msg = body.error || msg;
+      code = typeof body.code === 'string' ? body.code : null;
     } catch {}
-    throw Object.assign(new Error(msg), { status: res.status });
+    throw Object.assign(new Error(msg), { status: res.status, code });
   }
   return raw ? res : res.json();
 }
