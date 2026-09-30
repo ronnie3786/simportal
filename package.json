@@ -1,6 +1,6 @@
 {
   "name": "simportal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stream and control iOS simulators from any browser, and give coding agents the same devices.",
   "type": "module",
   "private": true,

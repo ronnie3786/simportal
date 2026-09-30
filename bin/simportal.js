@@ -506,11 +506,15 @@ const commands = {
     const label = 'dev.simportal.server';
     const plist = path.join(os.homedir(), 'Library/LaunchAgents', `${label}.plist`);
     if (sub === 'install') {
+      // Prefer Homebrew's stable symlink over the versioned Cellar path, so upgrading Node
+      // doesn't leave the service pointing at a deleted binary.
+      const sameBinary = (p) => { try { return fs.realpathSync(p) === fs.realpathSync(process.execPath); } catch { return false; } };
+      const node = ['/opt/homebrew/bin/node', '/usr/local/bin/node'].find(sameBinary) || process.execPath;
       const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${label}</string>
-  <key>ProgramArguments</key><array><string>${process.execPath}</string><string>${path.join(ROOT, 'bin', 'simportal.js')}</string><string>serve</string><string>--quiet</string></array>
+  <key>ProgramArguments</key><array><string>${node}</string><string>${path.join(ROOT, 'bin', 'simportal.js')}</string><string>serve</string><string>--quiet</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>${LOG_PATH}</string>

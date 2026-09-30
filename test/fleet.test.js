@@ -139,8 +139,15 @@ test('the Machines view reads and deletes on another Mac through its tailnet ide
   assert.deepEqual(remote.simulators.map((r) => [r.udid, r.stale]), [[udid, true]]);
 
   const body = { requestId: crypto.randomUUID(), expectedLastUsedAt: device.lastUsedAt, confirm: true };
-  // A tailnet guest of this Mac cannot act on another Mac as its owner.
+  // A tailnet guest of this Mac can see this Mac, but not other Macs, which would see its owner.
   const guest = { Host: `self.example.ts.net:8531`, 'Tailscale-User-Login': 'guest@example.com' };
+  const guestGet = (route) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: self.port, path: route, headers: guest }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  assert.equal(await guestGet('/api/fleet/self/simulators'), 200);
+  assert.equal(await guestGet('/api/fleet'), 403);
+  assert.equal(await guestGet('/api/fleet/devbox.example.ts.net/simulators'), 403);
+  assert.equal(await guestGet(`/api/fleet/devbox.example.ts.net/operations/${crypto.randomUUID()}`), 403);
   const refused = await new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: self.port, path: `/api/fleet/devbox.example.ts.net/simulators/${udid}/delete`, method: 'POST', headers: { ...guest, 'Content-Type': 'application/json' } }, (res) => { res.resume(); resolve(res.statusCode); });
     req.on('error', reject); req.end(JSON.stringify(body));

@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
   "name": "simportal",
-  "packageVersion": "0.1.0",
+  "packageVersion": "0.2.0",
   "protocolVersion": 1,
   "mcpToolCount": 31,
-  "contentDigest": "sha256:bcb8271dea8b098f22fd372cff9ad39cf94ad6fd2262a045859ae674c07b60d3",
+  "contentDigest": "sha256:2f2f26f58bc5ab57d6362c64615d3ee4a5bbb79616b07ff5ab6c5b59fa44fedf",
   "files": {
     "LICENSE": "sha256:7ce9078282555870541fc46020110496da2b520eef261a942881882dd205808e",
     "references/agent-skill.md": "sha256:9a84b284d41497d0c5ad0773db10b0724116a61962eb9dfe284e92db7fce113a",
     "references/agents.md": "sha256:dfd32799ef78de14723cbb015ad00db890ae04e3d9ce31c18a8e10af5a6f609c",
-    "references/api.md": "sha256:6dc365b9120a526effaf0badfc7e517c61bf9cb22058821615e3651d6a5a6b5f",
+    "references/api.md": "sha256:0c21696576e8a61ac985ef37cc8aee89d68e008d3c30cea058e796bf32a458c8",
     "references/builds.md": "sha256:b472478b65ef1fbe021a6773e4034ec447e150987a9c5c3ecb31337a1366ce15",
     "references/how-it-works.md": "sha256:511a63b4bd7f19e0ff96f0b9f0b611b01db408d7f475c50e94d95fadbc2fd7ee",
     "references/integration.md": "sha256:3bbc526ffb3dbf9961d45910162055ae08c1831f6029147df4e3f73b5bd968c6",
     "references/mcp-tools.json": "sha256:9c3d8f2fec9a18675d64dbbd1bd3508f1c890e32619bd05b09ae6ce1b99f7fe9",
     "references/portals.md": "sha256:55686ea23c77f157691aeed29fc2e914ba80718b09e7d3f83145b34d09b677a7",
     "references/security.md": "sha256:86cf0f76ba4d58d167da98329f8aaca21956e8dd7a5574283f95e7894ee76555",
-    "references/setup.md": "sha256:9558c3313df94cf6f929a5d4ae89d9f702bc4116abcfefda6e53e2fd6f0943b0",
+    "references/setup.md": "sha256:b6aa97caf4618b83622d2614263a70ef879feac1e3128c9453676dd5dddecaf2",
     "references/viewer-protocol.md": "sha256:a7b4ca38a7d6ece0bb0bedf9a117873b7530a382079dec2c34afa8d7e039329f",
     "SKILL.md": "sha256:19d05db28c163f72e9b9a0427a39d9e69476342897075813815bfbffba3ab087"
   }

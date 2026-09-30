@@ -11,6 +11,7 @@ process.env.SIMPORTAL_HOME = home;
 const { PortalService, TERMINAL } = await import('../lib/portals.js');
 const { createPortalAdapter } = await import('../lib/portal-runtime.js');
 const { simulatorRow, sortRows, totals, STALE_DAYS } = await import('../lib/simulator-storage.js');
+const { recordsFromListing } = await import('../lib/simctl.js');
 const { startServer } = await import('../lib/server.js');
 const { loadState, saveState } = await import('../lib/config.js');
 
@@ -42,11 +43,36 @@ test('staleness uses last use, falls back to creation, and never marks in-use, p
   const streaming = row({}, { session: { info: {}, viewers: new Set([{ probe: false }]) } });
   assert.equal(streaming.deletable, false); assert.equal(streaming.viewers, 1);
   assert.equal(row({}, { ledgerReasons: ['Preview X has an operation in progress.'] }).stale, false);
-  const unusable = row({ available: false, availabilityError: 'runtime profile not found', lastUsedAt: iso(1) });
+  // Named on purpose: aliased and focused devices are never suggested.
+  assert.equal(row({}, { state: { aliases: { checkout: udidA } } }).stale, false);
+  assert.equal(row({}, { state: { focus: udidA } }).stale, false);
+  // Booted 20 days ago but seen running by SimPortal yesterday: in use, not stale.
+  const seen = row({}, { state: { lastSeenBooted: { [udidA]: NOW - 1 * DAY } } });
+  assert.deepEqual([seen.stale, seen.idleDays], [false, 1]);
+  // A runtime that is only unmounted can come back: the idle rule applies to it too.
+  assert.equal(row({ available: false, availabilityError: 'runtime profile not found', lastUsedAt: iso(1) }).stale, false);
+  const unusable = row({ available: false, availabilityError: 'runtime profile not found' });
   assert.deepEqual([unusable.stale, unusable.staleReason], [true, 'unavailable']);
   const rows = sortRows([row({ udid: udidB, name: 'Recent', lastUsedAt: iso(1) }), row({ name: 'Older', lastUsedAt: iso(30) }), row({ udid: 'CCCCCCCC-3333-4333-8333-333333333333', name: 'Old', lastUsedAt: iso(10) })]);
   assert.deepEqual(rows.map((r) => r.name), ['Older', 'Old', 'Recent']);
   assert.deepEqual(totals(rows), { count: 3, bytes: 6_000_000_000, bootedCount: 0, staleCount: 2, staleBytes: 4_000_000_000, sizesComplete: true });
+});
+
+test('both CoreSimulator spellings of the last boot are read, so the reviewed-use check never compares nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simportal-device-set-'));
+  const listing = (device) => ({ devicetypes: [{ identifier: 'type', name: 'iPhone 17 Pro', productFamily: 'iPhone' }], runtimes: [{ identifier: 'rt', name: 'iOS 26.2', platform: 'iOS', version: '26.2' }], devices: { rt: [{ udid: udidA, name: 'QA', state: 'Shutdown', isAvailable: true, deviceTypeIdentifier: 'type', dataPathSize: 5, ...device }] } });
+  fs.mkdirSync(path.join(dir, udidA));
+  try {
+    // Xcode 26.2's CoreSimulator: lastBootedAt. Newer: lastUsedAt.
+    const [older] = await recordsFromListing(listing({ lastBootedAt: '2026-09-29T18:00:00Z' }), { deviceSet: dir });
+    const [newer] = await recordsFromListing(listing({ lastUsedAt: '2026-09-29T19:00:00Z' }), { deviceSet: dir });
+    assert.equal(older.lastUsedAt, '2026-09-29T18:00:00Z');
+    assert.equal(newer.lastUsedAt, '2026-09-29T19:00:00Z');
+    assert.ok(older.createdAt, 'the device directory birth time is read from the exact UDID');
+    assert.equal(older.family, 'iphone');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function ledger(t, { devices, perform, blockers } = {}) {
@@ -148,6 +174,20 @@ test('a refused attempt leaves a stopped preview stopped, not failed', async (t)
   assert.notEqual(again.operationId, accepted.operationId);
 });
 
+test('an uncertain simulator deletion does not block cleanup of its preview’s build', async (t) => {
+  const f = ledger(t);
+  const buildId = crypto.randomUUID();
+  const { portalId, opId } = withPortal(f.service);
+  f.service.transaction((s) => {
+    s.builds[buildId] = { id: buildId, serverId: s.serverId, name: 'Build', scope: {}, source: {}, status: 'ready', operationId: crypto.randomUUID(), artifact: null, createdAt: iso(20), updatedAt: iso(20) };
+    s.portals[portalId].buildId = buildId;
+    Object.assign(s.operations[opId], { kind: 'delete_simulator', status: 'outcome_unknown', buildId });
+  });
+  assert.deepEqual(f.service.cleanupBlockers(buildId), []);
+  f.service.transaction((s) => { Object.assign(s.operations[opId], { kind: 'start' }); });
+  assert.match(f.service.cleanupBlockers(buildId).join(' '), /uncertain outcome/);
+});
+
 test('restart during deletion is recorded as unknown and never replayed', async (t) => {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -199,6 +239,16 @@ test('the deletion step rechecks the exact device, confirms it is gone and forge
   assert.deepEqual(devices.map((d) => d.name), ['Keep me']);
   assert.deepEqual(a.forgotten, [udidA]);
   assert.equal((await a.adapter.perform('deleting_simulator', payload())).alreadyAbsent, true);
+  assert.deepEqual(a.forgotten, [udidA], 'a device that was already gone is not assumed to have taken its aliases');
+});
+
+test('housekeeping after a confirmed deletion cannot make the deletion uncertain', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simportal-simulator-forget-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const devices = [record()];
+  const sim = { deviceRecords: async () => devices.map((d) => ({ ...d })), async deleteDevice() { devices.length = 0; } };
+  const adapter = createPortalAdapter({ sim, sessions: { peek: () => undefined }, dir, settings: {}, forgetDevice: () => { throw new Error('disk full'); } });
+  assert.equal((await adapter.perform('deleting_simulator', payload())).removed, true);
 });
 
 test('a device still listed after deletion is unconfirmed, and a streaming device is refused', async (t) => {
