@@ -1,6 +1,7 @@
 // SimPortal web UI: the shelf (pick a simulator), the viewer (use it), a ⌘K switcher everywhere.
 import { mountViewer } from './viewer.js';
 import { mountStorage } from './storage.js';
+import { mountMachines } from './machines.js';
 
 const $app = document.getElementById('app');
 export const store = { devices: [], focus: null, session: null, loaded: false, listeners: new Set() };
@@ -27,6 +28,7 @@ export const icons = {
   tablet: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="2.5" width="14" height="15" rx="2"/><path d="M8 15h4"/></svg>',
   monitor: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="15" height="10" rx="2"/><path d="M10 14v3m-4 0h8"/></svg>',
   disk: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m3 11 2-7h10l2 7"/><rect x="3" y="10" width="14" height="6" rx="2"/><path d="M12 13h2"/></svg>',
+  machines: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3" width="10" height="7" rx="1.5"/><rect x="7.5" y="10" width="10" height="7" rx="1.5"/><path d="M5 12.5v1.5a1.5 1.5 0 0 0 1.5 1.5h1M15 7.5V6a1.5 1.5 0 0 0-1.5-1.5h-1"/></svg>',
   sun: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="10" cy="10" r="3.5"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M3.6 3.6 5 5m10 10 1.4 1.4m0-12.8L15 5M5 15l-1.4 1.4"/></svg>',
   moon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M16.7 12.2A7 7 0 0 1 7.8 3.3a7 7 0 1 0 8.9 8.9Z"/></svg>',
   code: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 6-4 4 4 4m8-8 4 4-4 4m-3-10-2 12"/></svg>',
@@ -156,6 +158,7 @@ async function route() {
   if (m) cleanup = mountViewer($app, { ref: decodeURIComponent(m[1]) });
   else if (path === '/watch') cleanup = mountViewer($app, { follow: true });
   else if (path === '/storage') cleanup = mountStorage($app);
+  else if (path === '/machines') cleanup = mountMachines($app);
   else cleanup = renderShelf();
 }
 
@@ -186,6 +189,7 @@ export function topbar(...middle) {
     ...middle,
     h('nav', { class: 'main-nav', 'aria-label': 'Main navigation' },
       h('a', { href: '/', 'data-nav': true, 'aria-label': 'Workbench', 'aria-current': location.pathname === '/' ? 'page' : null }, icon('monitor'), h('span', {}, 'Workbench')),
+      h('a', { href: '/machines', 'data-nav': true, 'aria-label': 'Machines', 'aria-current': location.pathname === '/machines' ? 'page' : null }, icon('machines'), h('span', {}, 'Machines')),
       h('a', { href: '/storage', 'data-nav': true, 'aria-label': 'Storage', 'aria-current': location.pathname === '/storage' ? 'page' : null }, icon('disk'), h('span', {}, 'Storage')),
     ),
     h('div', { class: 'spacer' }),

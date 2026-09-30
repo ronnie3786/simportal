@@ -40,6 +40,9 @@ Drive (all accept -s/--sim <sim>; coordinates are iOS points unless --pixels/--n
 Durable portals (compiled simulator apps on this host; configure lifecycle.artifactRoots)
   capabilities [--json]              includes approved artifact roots and disk admission
   storage [--json]                           Machine disk space, managed builds and 14-day cleanup candidates
+  simulators [--stale] [--json]              Every simulator on this Mac with size, last use and 7-day staleness
+  simulators delete <udid> --request-id <uuid> --last-used <reviewed lastUsedAt|none> --confirm [--json]
+                                            Delete one shut-down simulator and its data; the Machines page does this too
   build delete <id> --request-id <uuid> --digest <digest|none> --confirm [--json]
                                             Delete managed copy only; never simulator data or intake output
   build register --build-id <uuid> --app <path.app> --name <name> --project <id> --feature <id> --session <id> --checkpoint <id> --request-id <uuid> [--label text] [--revision rev] [--working-tree clean|dirty|unknown] [--configuration name] [--target name] [--json]
@@ -68,7 +71,7 @@ Add --json to any command for machine-readable output.`;
 
 // --- args ------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['confirm', 'keep', 'json', 'jsonl', 'booted', 'all', 'browser', 'no-boot', 'no-wait', 'pixels', 'normalized', 'jpeg', 'submit', 'launch', 'first', 'boot', 'quiet', 'help', 'h']);
+const BOOL_FLAGS = new Set(['confirm', 'keep', 'json', 'jsonl', 'booted', 'all', 'browser', 'no-boot', 'no-wait', 'pixels', 'normalized', 'jpeg', 'submit', 'launch', 'first', 'boot', 'quiet', 'stale', 'help', 'h']);
 function parseArgs(argv) {
   const pos = [];
   const flags = {};
@@ -143,6 +146,22 @@ const commands = {
   async capabilities() {
     const r = await api('GET', '/api/capabilities');
     out(JSON.stringify(r, null, 2), r);
+  },
+
+  async simulators() {
+    const [action, udid] = pos;
+    if (action === 'delete') {
+      if (!udid || pos.length !== 2 || !flags['request-id'] || !flags['last-used'] || !(flags.confirm === true || flags.confirm === 'true')) fail('usage: simportal simulators delete <udid> --request-id <uuid> --last-used <reviewed lastUsedAt|none> --confirm');
+      const r = await api('POST', `/api/simulators/${encodeURIComponent(udid)}/delete`, { requestId: flags['request-id'], expectedLastUsedAt: flags['last-used'] === 'none' ? null : flags['last-used'], confirm: true });
+      return out(`Deletion accepted: operation ${r.operationId}. Follow it with: simportal operation watch ${r.operationId}`, r);
+    }
+    if (action) fail('usage: simportal simulators [--stale] [--json] | simulators delete <udid> ... (see --help)');
+    const r = await api('GET', '/api/simulators');
+    const rows = flags.stale ? r.simulators.filter((s) => s.stale) : r.simulators;
+    if (JSON_OUT) return out(null, { ...r, simulators: rows });
+    const gb = (n) => (Number.isFinite(n) ? `${(n / 1e9).toFixed(n < 1e10 ? 2 : 1)} GB` : '?');
+    const lines = rows.map((s) => `${s.stale ? '!' : ' '} ${dot({ booted: s.state === 'Booted', state: s.state })} ${pad(s.name, 34)} ${pad(s.runtime.name, 13)} ${pad(gb(s.dataBytes), 9)} ${pad(s.idleDays === null ? 'unused' : `${s.idleDays}d idle`, 10)} ${s.udid}${s.blockers.length ? `  (${s.blockers[0]})` : ''}`);
+    out([`${r.totals.count} simulators, ${gb(r.totals.bytes)}; ${r.totals.staleCount} stale (${r.staleDays}+ days), ${gb(r.totals.staleBytes)}`, ...lines].join('\n'));
   },
 
   async build() {

@@ -44,6 +44,7 @@ Optional visual/interaction checks use installed Chrome and isolated synthetic d
 ```sh
 node scripts/workbench-ui-smoke.js
 node scripts/storage-ui-smoke.js
+node scripts/machines-ui-smoke.js
 ```
 
 Set `SIMPORTAL_TEST_CHROME` for another installed Chromium executable, and `SIMPORTAL_UI_EVIDENCE` for screenshots. These scripts do not install browsers or boot simulators.
@@ -71,6 +72,7 @@ This runs `tailscale serve` to publish `https://<your-mac>.<your-tailnet>.ts.net
   - The **Tools** panel types or pastes text and copies the simulator's clipboard. It also opens URLs and deep links, launches apps, installs builds, switches light or dark mode, sets stream quality, and shuts the simulator down.
 - **⌘K** anywhere switches simulators. `[` and `]` cycle through the running ones.
 - **Watch** (`/watch`) follows whichever simulator is focused. Point it at a second screen while an agent works.
+- **Machines** (`/machines`): every Mac on your tailnet that runs SimPortal, with its free disk space and all of its simulators. Stale ones are grouped for cleanup ([details](#machines-and-simulator-cleanup)).
 - Closing the page leaves the simulator running, with its state intact.
 
 ## For coding agents
@@ -125,6 +127,25 @@ A feature or agent session can retain several named checkpoint builds. `build re
 Open **Storage** in the browser toolbar to see disk capacity/free space and saved-build sizes. Builds **14+ days old** appear separately as potential cleanup options. Nothing expires automatically. Confirm deletion per build; active previews are protected. Cleanup removes only the registered managed copy, never original intake output, simulator devices/app data or Xcode caches. Build history and retry receipts remain.
 
 Agents can use `simportal storage --json`, `build delete ... --confirm`, or MCP `get_storage` / `delete_build`. [Cleanup scope, safety and recovery](docs/builds.md#storage-and-explicit-cleanup).
+
+### Machines and simulator cleanup
+
+Simulators pile up: every fresh preview, QA run and Xcode test device keeps its data until someone deletes it. Open **Machines** to see every Mac on your tailnet that runs SimPortal, how much disk each has free, and each Mac's simulators with their size and when they were last used.
+
+- **Stale** means shut down and not used for **7+ days**, or unable to boot because its runtime is gone. Pinned simulators are never suggested. Stale is a suggestion; nothing is deleted automatically.
+- **Delete** one simulator, or **Delete all** of a Mac's stale ones, after a confirmation that lists what goes. Booted, streaming and in-use simulators can't be deleted, and a simulator used since you loaded the page is refused rather than deleted.
+- Deletion removes the device and its app data, like `xcrun simctl delete`, and nothing else: saved builds, Xcode caches and runtimes stay. Each deletion is a durable, retry-safe request, so a dropped connection never deletes twice.
+
+Other Macs appear when they run SimPortal with `simportal tailscale enable` and belong to the same Tailscale owner. This Mac reads their lists and forwards deletions through their `tailscale serve`, which recognizes you by your tailnet identity; no token leaves the Mac. To add a Mac that discovery misses, list its origin in `fleet.peers` in `~/.simportal/config.json`, for example `"fleet": { "peers": ["https://studio.example.ts.net:8530"] }`. Set `"discover": false` to stop probing other Macs.
+
+From the command line:
+
+```bash
+simportal simulators --stale                 # this Mac's stale simulators
+simportal simulators delete <udid> --request-id <uuid> --last-used <reviewed lastUsedAt|none> --confirm
+```
+
+[The API reference](docs/api.md#simulator-overview-and-deletion) covers the overview, deletion, and the machine routes.
 
 ### Picking a simulator
 

@@ -98,7 +98,7 @@ Check the selected build is still ready and belongs to the selected scope/server
 
 The IDs above are examples; runtime/type choices must come from the selected server, and each logical action needs fresh UUIDs. Send `POST /api/portals`. Never add `appPath` or `source` to this form. Poll or consume SSE using [the documented algorithm](api.md#operation-sse). Render milestones without made-up percentages.
 
-Retain the portal, exact UDID and start operation. A new logical start always means a fresh owned simulator. To open an existing preview, select a retained associated portal and inspect its current observation. There is no resume/reuse endpoint: opening a stopped viewer does not mean a lifecycle restart succeeded. Do not issue another start merely because a UI reopened.
+Retain the portal, exact UDID and start operation. A new logical start always means a fresh owned simulator. To open an existing preview, select a retained associated portal and inspect its current observation. There is no resume/reuse endpoint: opening a stopped viewer does not mean a lifecycle restart succeeded. Do not issue another start merely because a UI reopened. A portal in `simulator_deleted` lost its device to an explicit deletion: show it as ended, keep its history and build, and offer a new start rather than a stop.
 
 ### 6. Open and verify
 
@@ -115,6 +115,7 @@ Do not auto-open an interactive viewer in every background inspector: opening `/
 - Stop uses a new persisted request UUID and explicit mode. `stream` releases current viewers/helper but allows reconnect; `shutdown` also shuts down the recorded owned device, preserving its data. Do not shut down another workflow's device to make cleanup eligible.
 - Show `GET /api/storage` and separate the 14+ day candidates. Review scope, build ID, digest, size and blockers before an explicitly authorized `POST /api/builds/:id/delete`. Replaying a lost response uses the same request/digest. A new cleanup after an uncertain result requires fresh inspection and confirmation.
 - Deletion removes only the managed build copy. It does not delete intake, device data, runtimes or Xcode caches; logical size is not guaranteed physical space recovery. Keep tombstones and feature history.
+- Deleting a simulator is a person's decision, made on **Machines** or through `POST /api/simulators/:udid/delete` with the reviewed `lastUsedAt`. An application must not delete devices on its own, including its own idle previews: shutting them down is the resource policy, and deletion stays explicit.
 
 ## Companion implementation checklist
 

@@ -99,7 +99,7 @@ test('HTTP endpoint documentation covers registered routes including dynamic inp
   for (const [, methods, route] of (api + '\n' + agents).matchAll(/^\| ([A-Z/]+) \| `([^`]+)` \|/gm)) {
     for (const method of methods.split('/')) documented.add(`${method} ${normalize(route)}`);
   }
-  for (const file of ['lib/server.js', 'lib/portal-http.js']) {
+  for (const file of ['lib/server.js', 'lib/portal-http.js', 'lib/simulator-http.js']) {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     for (const [, method, route] of source.matchAll(/\broute\('([A-Z]+)', '([^']+)'/g)) {
       assert.ok(documented.has(`${method} ${normalize(route)}`), `undocumented ${method} ${route}`);
@@ -108,7 +108,8 @@ test('HTTP endpoint documentation covers registered routes including dynamic inp
       assert.ok(documented.has(`POST /api/devices/:param/${action}`), `undocumented input ${action}`);
     }
   }
-  for (const step of [...BUILD_STEPS, ...START_STEPS]) assert.ok(api.includes('`' + step + '`'), `missing step ${step}`);
+  for (const step of [...BUILD_STEPS, ...START_STEPS, 'deleting_simulator']) assert.ok(api.includes('`' + step + '`'), `missing step ${step}`);
+  for (const status of ['delete_simulator', 'simulator_deleted']) assert.ok(api.includes('`' + status + '`'), `missing ${status}`);
   for (const status of TERMINAL) assert.ok(api.includes('`' + status + '`'), `missing status ${status}`);
 });
 

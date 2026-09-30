@@ -115,7 +115,7 @@ SSE emits `progress` events. If a cursor predates retained history or is ahead o
 
 ## Recovery, cancellation and retained data
 
-SQLite commits the private ledger under `$SIMPORTAL_HOME/portals/`. The build catalog/cleanup uses ledger schema 3 with additive schema-1/schema-2 migrations; preserve the full stopped ledger/artifacts before downgrading to older code. A separate SQLite exclusive lock allows one server writer for that home, even on different HTTP ports. Kernel locks disappear on process death; no PID guessing or stale lock-file deletion is needed. Corruption/open failures fail closed; never silently reset the ledger.
+SQLite commits the private ledger under `$SIMPORTAL_HOME/portals/`. The build catalog/cleanup uses ledger schema 3 with additive schema-1/schema-2 migrations. The first recorded simulator deletion moves it to schema 4, which older servers refuse to open. Preserve the full stopped ledger/artifacts before downgrading to older code. A separate SQLite exclusive lock allows one server writer for that home, even on different HTTP ports. Kernel locks disappear on process death; no PID guessing or stale lock-file deletion is needed. Corruption/open failures fail closed; never silently reset the ledger.
 
 After restart:
 
@@ -131,7 +131,7 @@ Cancellation is cooperative. Queued cancellation is immediately `cancelled`. Run
 
 `mode: stream` disconnects current viewers and releases the helper; later viewers can reconnect. `mode: shutdown` additionally shuts down only the recorded owned simulator and verifies its observed Shutdown state. Stop is refused while another operation for the portal is active. If the previous result is uncertain, reconcile ongoing effects before issuing stop. Neither stop nor cancellation erases/deletes simulators, uninstalls apps or removes their login data. Closing an inspector/viewer likewise performs no device cleanup.
 
-Artifacts, devices and request receipts are retained. There is no automatic expiry, device deletion or artifact garbage collection. Registered build copies can be explicitly deleted through [Storage and cleanup](builds.md#storage-and-explicit-cleanup); direct per-portal staged copies are not included. Default bounds:
+Artifacts, devices and request receipts are retained. There is no automatic expiry, device deletion or artifact garbage collection. Registered build copies can be explicitly deleted through [Storage and cleanup](builds.md#storage-and-explicit-cleanup); direct per-portal staged copies are not included. A person can explicitly delete a shut-down simulator, including a preview's own device, from **Machines** or [`POST /api/simulators/:udid/delete`](api.md#simulator-overview-and-deletion). The preview then becomes `simulator_deleted`: history and its build remain, a stop is refused, and seeing it again takes a new start. Default bounds:
 
 - One lifecycle worker (configurable 1–4), plus 16 queued operations.
 - 256 portals, 256 registered builds and up to 2,048 ordinary mutation receipts, plus 256 cleanup-only receipts. Deleted build tombstones still count toward catalog retention limits.
