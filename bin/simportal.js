@@ -623,6 +623,7 @@ const commands = {
       let lastFrameAt = Date.now();
       let config264 = null;
       let ready = null;
+      let inputError = null;
       ws = new WebSocket(`ws://127.0.0.1:${config.port}/ws/devices/${device.udid}`, { headers: { Authorization: `Bearer ${config.token}` } });
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', codec: 'h264', quality: 'high', observe: true, focus: false }));
@@ -630,6 +631,7 @@ const commands = {
         if (typeof e.data === 'string') {
           const m = JSON.parse(e.data);
           if (m.type === 'ready') ready = m;
+          if (m.type === 'notice' && m.level === 'error') inputError = m.message;
           return;
         }
         const b = new Uint8Array(e.data);
@@ -651,6 +653,13 @@ const commands = {
       };
       for (let i = 0; i < 100 && (!ready || !frames); i++) await sleep(100);
       record('video stream', !!ready && frames > 0 && !!config264, ready ? `${ready.width}x${ready.height}, ${config264}` : 'no stream');
+
+      // An unsupported button has no device effect. It exercises the same native
+      // failure path as a timed-out HID send, with no mutation request ID.
+      ws.send(JSON.stringify({ type: 'button', button: 'selftest_invalid_button' }));
+      for (let i = 0; i < 100 && !inputError; i++) await sleep(20);
+      record('viewer input errors', inputError?.includes("unknown button 'selftest_invalid_button'") === true,
+        inputError ? 'native input failure reaches the viewer' : 'native input failure was silent');
 
       const shot = await api('GET', `/api/devices/${device.udid}/screenshot?scale=points`, undefined, { raw: true });
       const w = Number(shot.headers.get('x-image-width'));

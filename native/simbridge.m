@@ -488,9 +488,23 @@ static BOOL ensureHID(void) {
 // after init, so "not connected" is retried for a few seconds before giving up.
 static uint64_t gHIDDownUntilUs, gLastHIDErrorEventUs;
 
+// Viewer input is fire-and-forget and has no request ID. Its failures must still
+// reach viewers, including initialization and completion timeouts, not just the
+// errors that make it through sendIndigo's retry loop.
+static void reportInputError(NSString *message) {
+  if (!message || nowUs() - gLastHIDErrorEventUs <= 5000000) return;
+  gLastHIDErrorEventUs = nowUs();
+  emitEvent(@{@"event": @"hid", @"status": @"error", @"message": message});
+}
+
 static BOOL sendIndigo(void *msg, NSString **errorOut) {
   if (!msg) return YES; // builder rate-limited a drag event; nothing to send
-  if (!ensureHID()) { free(msg); if (errorOut) *errorOut = gHIDError; return NO; }
+  if (!ensureHID()) {
+    free(msg);
+    if (errorOut) *errorOut = gHIDError;
+    reportInputError(gHIDError);
+    return NO;
+  }
   if (nowUs() < gHIDDownUntilUs) {
     // The port just failed to connect: fail fast instead of stalling every queued input.
     free(msg);
@@ -509,7 +523,13 @@ static BOOL sendIndigo(void *msg, NSString **errorOut) {
     });
     if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
       // Still in flight: leak the message rather than free memory the client may read.
-      if (errorOut) *errorOut = @"HID send timed out";
+      // Do not queue another three-second wait for every pending pointer move.
+      // A later input gets a fresh client after a short cooldown.
+      gHID = nil;
+      gHIDError = @"The simulator's input service timed out. Try again in a few seconds.";
+      gHIDDownUntilUs = nowUs() + 5000000;
+      if (errorOut) *errorOut = gHIDError;
+      reportInputError(gHIDError);
       return NO;
     }
     if (!sendError) { free(msg); return YES; }
@@ -531,10 +551,7 @@ static BOOL sendIndigo(void *msg, NSString **errorOut) {
     gHIDDownUntilUs = nowUs() + 5000000;
   }
   if (errorOut) *errorOut = lastError;
-  if (nowUs() - gLastHIDErrorEventUs > 5000000) {
-    gLastHIDErrorEventUs = nowUs();
-    emitEvent(@{@"event": @"hid", @"status": @"error", @"message": lastError ?: @"unknown"});
-  }
+  reportInputError(lastError);
   return NO;
 }
 
@@ -723,6 +740,7 @@ static void handleInput(NSDictionary *cmd) {
   } else {
     err = [NSString stringWithFormat:@"unknown command '%@'", name];
   }
+  reportInputError(err);
   emitDone(reqId, err);
 }
 
