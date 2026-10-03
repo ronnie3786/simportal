@@ -651,7 +651,8 @@ const commands = {
         while (frames === start && Date.now() - t0 < 4000) await sleep(20);
         record(label, frames > start, frames > start ? `screen changed ${Date.now() - t0} ms after the request` : 'no screen change');
       };
-      for (let i = 0; i < 100 && (!ready || !frames); i++) await sleep(100);
+      // Cold DTUHID readiness can outlast guest launchd's respawn throttle.
+      for (let i = 0; i < 450 && (!ready || !frames); i++) await sleep(100);
       record('video stream', !!ready && frames > 0 && !!config264, ready ? `${ready.width}x${ready.height}, ${config264}` : 'no stream');
 
       // An unsupported button has no device effect. It exercises the same native
