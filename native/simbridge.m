@@ -4,7 +4,7 @@
 // and encodes it as H.264 (VideoToolbox) and/or JPEG. Changes are detected by polling the
 // IOSurface seed, so no Simulator.app window or Screen Recording permission is needed.
 //
-// Input: SimulatorKit's SimDeviceLegacyHIDClient + IndigoHID message builders (private).
+// Input: DTUHID on CoreSimulator 1155.4+, legacy Indigo on older toolchains (private).
 //
 // SAFETY: never register CoreSimulator/ROCK callbacks (registerScreenCallbacks...,
 // registerCallbackWithUUID:...). A block whose signature doesn't exactly match what
@@ -35,6 +35,7 @@
 #import <os/lock.h>
 #import <unistd.h>
 #import <math.h>
+#import "dtuhid.h"
 
 #pragma mark - Private API shapes
 
@@ -154,8 +155,9 @@ static NSString *loadFrameworks(void) {
   gIndigoMouse = (IndigoMouseFn)dlsym(h, "IndigoHIDMessageForMouseNSEvent");
   gIndigoButton = (IndigoButtonFn)dlsym(h, "IndigoHIDMessageForButton");
   gIndigoKeyboard = (IndigoKeyboardFn)dlsym(h, "IndigoHIDMessageForKeyboardArbitrary");
-  if (!gIndigoMouse || !gIndigoButton || !gIndigoKeyboard) return @"IndigoHID symbols missing from SimulatorKit";
   if (!NSClassFromString(@"SimServiceContext")) return @"SimServiceContext class missing";
+  if (SPUsesDTUHID()) return SPDTUHIDCompatibilityError();
+  if (!gIndigoMouse || !gIndigoButton || !gIndigoKeyboard) return @"IndigoHID symbols missing from SimulatorKit";
   if (!NSClassFromString(@"_TtC12SimulatorKit24SimDeviceLegacyHIDClient")) return @"SimDeviceLegacyHIDClient class missing";
   return nil;
 }
@@ -469,6 +471,7 @@ static void handleScreenshot(NSDictionary *cmd) {
 
 static dispatch_queue_t gInputQueue;
 static id gHID;
+static SPDTUHIDClient *gDTUHID;
 static NSString *gHIDError;
 static uint64_t gLastMoveUs;
 
@@ -496,6 +499,25 @@ static void reportInputError(NSString *message) {
   gLastHIDErrorEventUs = nowUs();
   emitEvent(@{@"event": @"hid", @"status": @"error", @"message": message});
 }
+
+static BOOL sendDTUHID(xpc_object_t message, NSString **errorOut) {
+  NSString *error = nil;
+  if (!gDTUHID.healthy) {
+    if (nowUs() < gHIDDownUntilUs) {
+      error = gHIDError ?: @"The simulator input service is reconnecting";
+    } else {
+      // Reestablish the connection for new input, never replay previously sent events.
+      gDTUHID = [SPDTUHIDClient connectToDevice:gDevice attempts:1 error:&error];
+      if (!gDTUHID) { gHIDError = error; gHIDDownUntilUs = nowUs() + 5000000; }
+    }
+  }
+  BOOL sent = !error && [gDTUHID sendMessage:message error:&error];
+  if (errorOut) *errorOut = error;
+  reportInputError(error);
+  return sent;
+}
+
+static BOOL sendKeyboard(uint32_t usage, uint32_t operation, NSString **errorOut);
 
 static BOOL sendIndigo(void *msg, NSString **errorOut) {
   if (!msg) return YES; // builder rate-limited a drag event; nothing to send
@@ -571,6 +593,12 @@ static CGPoint gPendingMove, gPendingMove2;
 static BOOL gPendingHas2;
 
 static BOOL sendMove(CGPoint p, CGPoint *p2, NSString **err) {
+  if (SPUsesDTUHID()) {
+    if (nowUs() - gLastMoveUs < 16000) return NO;
+    gLastMoveUs = nowUs();
+    sendDTUHID(SPDTUTouchMessage(1, p, p2), err);
+    return YES; // failures are reported, only rate limiting requests rescheduling
+  }
   void *m = touchMessage(kEventDragged, p, p2);
   if (!m) return NO;
   gLastMoveUs = nowUs();
@@ -598,7 +626,8 @@ static NSString *touch(NSString *phase, CGPoint p, CGPoint *p2) {
   if ([phase isEqualToString:@"began"]) {
     gHasPendingMove = NO;
     gTouchBeganUs = nowUs();
-    sendIndigo(touchMessage(kEventDown, p, p2), &err);
+    if (SPUsesDTUHID()) sendDTUHID(SPDTUTouchMessage(0, p, p2), &err);
+    else sendIndigo(touchMessage(kEventDown, p, p2), &err);
   } else if ([phase isEqualToString:@"moved"]) {
     if (!sendMove(p, p2, &err)) {
       BOOL scheduled = gHasPendingMove;
@@ -614,7 +643,8 @@ static NSString *touch(NSString *phase, CGPoint p, CGPoint *p2) {
     gHasPendingMove = NO;
     uint64_t held = nowUs() - gTouchBeganUs;
     if (held < kMinTouchUs) usleep((useconds_t)(kMinTouchUs - held));
-    sendIndigo(touchMessage(kEventUp, p, p2), &err);
+    if (SPUsesDTUHID()) sendDTUHID(SPDTUTouchMessage(2, p, p2), &err);
+    else sendIndigo(touchMessage(kEventUp, p, p2), &err);
   }
   return err;
 }
@@ -653,6 +683,23 @@ static uint32_t buttonCode(NSString *name) {
 static NSString *button(NSString *name, NSString *phase, double duration) {
   uint32_t code = buttonCode(name);
   if (code == UINT32_MAX) return [NSString stringWithFormat:@"unknown button '%@'", name];
+  if (SPUsesDTUHID()) {
+    if ([name.lowercaseString isEqualToString:@"applepay"]) {
+      // Apple Pay has no single consumer usage. It is two side-button presses.
+      if (![phase isEqualToString:@"press"]) return @"Apple Pay supports only a complete press";
+      NSString *error = button(@"side", @"press", duration);
+      if (error) return error;
+      sleepMs(100);
+      return button(@"side", @"press", duration);
+    }
+    uint64_t usage = code == 0 ? 0x40 : code == 0x400002 ? 0xcf : 0x30;
+    NSString *error = nil;
+    if (![phase isEqualToString:@"up"]) sendDTUHID(SPDTUButtonMessage(usage, YES), &error);
+    if (error || [phase isEqualToString:@"down"]) return error;
+    if (![phase isEqualToString:@"up"]) sleepMs(duration > 0 ? duration * 1000 : 80);
+    sendDTUHID(SPDTUButtonMessage(usage, NO), &error);
+    return error;
+  }
   NSString *err = nil;
   if (![phase isEqualToString:@"up"]) sendIndigo(gIndigoButton(code, kOpDown, kTargetHardware), &err);
   if (err) return err;
@@ -662,12 +709,17 @@ static NSString *button(NSString *name, NSString *phase, double duration) {
   return err;
 }
 
+static BOOL sendKeyboard(uint32_t usage, uint32_t operation, NSString **errorOut) {
+  if (SPUsesDTUHID()) return sendDTUHID(SPDTUKeyMessage(usage, operation == kOpDown, NO), errorOut);
+  return sendIndigo(gIndigoKeyboard(usage, operation), errorOut);
+}
+
 static NSString *key(uint32_t usage, NSString *phase) {
   NSString *err = nil;
-  if (![phase isEqualToString:@"up"]) sendIndigo(gIndigoKeyboard(usage, kOpDown), &err);
+  if (![phase isEqualToString:@"up"]) sendKeyboard(usage, kOpDown, &err);
   if (err || [phase isEqualToString:@"down"]) return err;
   if (![phase isEqualToString:@"up"]) sleepMs(8);
-  sendIndigo(gIndigoKeyboard(usage, kOpUp), &err);
+  sendKeyboard(usage, kOpUp, &err);
   return err;
 }
 
@@ -695,10 +747,10 @@ static NSString *typeASCII(NSString *text) {
     if (!usageForChar([text characterAtIndex:i], &usage, &shift)) {
       return [NSString stringWithFormat:@"cannot type character U+%04X on a US keyboard", [text characterAtIndex:i]];
     }
-    if (shift) sendIndigo(gIndigoKeyboard(0xE1, kOpDown), &err);
-    if (!err) sendIndigo(gIndigoKeyboard(usage, kOpDown), &err);
-    if (!err) sendIndigo(gIndigoKeyboard(usage, kOpUp), &err);
-    if (shift) sendIndigo(gIndigoKeyboard(0xE1, kOpUp), NULL);
+    if (shift) sendKeyboard(0xE1, kOpDown, &err);
+    if (!err) sendKeyboard(usage, kOpDown, &err);
+    if (!err) sendKeyboard(usage, kOpUp, &err);
+    if (shift) sendKeyboard(0xE1, kOpUp, NULL);
     sleepMs(12);
   }
   return err;
@@ -732,9 +784,9 @@ static void handleInput(NSDictionary *cmd) {
   } else if ([name isEqualToString:@"key"]) {
     NSArray *mods = [cmd[@"modifiers"] isKindOfClass:NSArray.class] ? cmd[@"modifiers"] : @[];
     NSString *phase = cmd[@"phase"] ?: @"press";
-    for (NSNumber *m in mods) if (!err) sendIndigo(gIndigoKeyboard(m.unsignedIntValue, kOpDown), &err);
+    for (NSNumber *m in mods) if (!err) sendKeyboard(m.unsignedIntValue, kOpDown, &err);
     if (!err) err = key((uint32_t)num(cmd, @"usage", 0), phase);
-    for (NSNumber *m in mods.reverseObjectEnumerator) sendIndigo(gIndigoKeyboard(m.unsignedIntValue, kOpUp), &err);
+    for (NSNumber *m in mods.reverseObjectEnumerator) sendKeyboard(m.unsignedIntValue, kOpUp, &err);
   } else if ([name isEqualToString:@"text"]) {
     err = typeASCII([cmd[@"text"] isKindOfClass:NSString.class] ? cmd[@"text"] : @"");
   } else {
@@ -833,7 +885,7 @@ static int doctor(void) {
   NSString *err = loadFrameworks();
   check(@"frameworks", err == nil, err ?: @"CoreSimulator and SimulatorKit load");
 
-  if (!err) {
+  if (!err && !SPUsesDTUHID()) {
     NSData *bin = [NSData dataWithContentsOfFile:gSimulatorKitPath options:NSDataReadingMappedIfSafe error:nil];
     for (NSUInteger i = 0; i < sizeof(kExpectedPrototypes) / sizeof(kExpectedPrototypes[0]); i++) {
       NSString *expected = kExpectedPrototypes[i];
@@ -870,6 +922,9 @@ static int doctor(void) {
                  [hid instancesRespondToSelector:NSSelectorFromString(@"sendWithMessage:freeWhenDone:completionQueue:completion:")];
     check(@"api HID client", hidOK, hidOK ? @"unchanged" : @"SimDeviceLegacyHIDClient methods changed");
 
+  }
+  if (!err) {
+    if (SPUsesDTUHID()) check(@"api DTUHID", YES, @"simulator XPC functions and service lookup signature verified");
     Protocol *surface = objc_getProtocol("SimDisplayIOSurfaceRenderable");
     Protocol *display = objc_getProtocol("SimDisplayDescriptorState");
     BOOL fbOK = surface && display &&
@@ -884,6 +939,7 @@ static int doctor(void) {
     @"developerDir": dev,
     @"xcode": [NSString stringWithFormat:@"%@ (%@)", xcodeVersion ?: @"?", xcodeBuild ?: @"?"],
     @"coreSimulator": coreSimVersion ?: @"?",
+    @"inputTransport": SPUsesDTUHID() ? @"dtuhid" : @"indigo",
     @"verifiedAgainst": @"Xcode 26.2 (17C52) / iOS 26.2; Xcode 27.2 beta (27B5019j) / iOS 26.2 and 27.0 (24A434); see README for host caveat",
     @"checks": checks,
     @"frameworks": err ?: @"ok",
@@ -934,6 +990,8 @@ int main(int argc, const char *argv[]) {
     NSString *err = loadFrameworks();
     if (!err) gDevice = findDevice(gUDID, &err);
     if (!err && deviceState() != kSimDeviceStateBooted) err = @"simulator is not booted";
+    // Video cannot make the viewer ready while input is still a black hole.
+    if (!err && SPUsesDTUHID()) gDTUHID = [SPDTUHIDClient connectToDevice:gDevice attempts:5 error:&err];
     if (err) {
       emitEvent(@{@"event": @"fatal", @"message": err});
       dispatch_sync(gOutQueue, ^{});

@@ -4,7 +4,7 @@ A live, controllable iOS Simulator in the browser plus a CLI, HTTP API and MCP s
 
 ## Layout
 
-- `native/simbridge.m`: Objective-C helper, one process per simulator session. Framebuffer capture, H.264/JPEG encode, Indigo HID input. Build with `native/build.sh` (output `bin/simbridge`, git-ignored).
+- `native/simbridge.m`: Objective-C helper, one process per simulator session. Framebuffer capture, H.264/JPEG encode, DTUHID input (`native/dtuhid.m`) on CoreSimulator 1155.4+, Indigo on older versions. Build with `native/build.sh` (output `bin/simbridge`, git-ignored).
 - `lib/`: Node server (no npm dependencies). `server.js` routes and viewer WebSockets, `bridge.js` helper sessions and frame fan-out, `resolve.js` simulator selection, `simctl.js` simctl wrapper and inventory, `ws.js` minimal WebSocket, `mcp.js` MCP server, `keys.js` HID usages (also served to the browser).
 - `bin/simportal.js`: the CLI.
 - `web/`: build-free UI (`app.js` shelf, switcher and login; `viewer.js` the live viewer).

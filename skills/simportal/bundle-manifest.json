@@ -4,7 +4,7 @@
   "packageVersion": "0.2.0",
   "protocolVersion": 1,
   "mcpToolCount": 31,
-  "contentDigest": "sha256:e725d0520e116dfb47dfef048339ee78294586391a5baeb3526d20695bd02929",
+  "contentDigest": "sha256:ef653f684232efc869477e1b6b8f565f3f36e1636b9626ac78b9ab3c406acf83",
   "files": {
     "LICENSE": "sha256:7ce9078282555870541fc46020110496da2b520eef261a942881882dd205808e",
     "references/agent-skill.md": "sha256:9a84b284d41497d0c5ad0773db10b0724116a61962eb9dfe284e92db7fce113a",
@@ -16,7 +16,7 @@
     "references/mcp-tools.json": "sha256:9c3d8f2fec9a18675d64dbbd1bd3508f1c890e32619bd05b09ae6ce1b99f7fe9",
     "references/portals.md": "sha256:55686ea23c77f157691aeed29fc2e914ba80718b09e7d3f83145b34d09b677a7",
     "references/security.md": "sha256:86cf0f76ba4d58d167da98329f8aaca21956e8dd7a5574283f95e7894ee76555",
-    "references/setup.md": "sha256:b6aa97caf4618b83622d2614263a70ef879feac1e3128c9453676dd5dddecaf2",
+    "references/setup.md": "sha256:6b53eb637f52d5daea8db4b99a84ae287f4cb3d89045e75840fa3741c12da6a2",
     "references/viewer-protocol.md": "sha256:a7b4ca38a7d6ece0bb0bedf9a117873b7530a382079dec2c34afa8d7e039329f",
     "SKILL.md": "sha256:e1a2c46f10299d217007de3af8c8cd6dcd70d6ca708faf5252a4428f55416d31"
   }
