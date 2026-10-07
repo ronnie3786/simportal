@@ -480,6 +480,21 @@ class InventoryFailureTests(unittest.TestCase):
         self.assertEqual(store.status, "inventory_unavailable")
         self.assertEqual(store.active, {UDID_A})
 
+    def test_unreadable_process_is_not_evidence_of_shutdown(self) -> None:
+        store = poc.Store()
+        store.active = {UDID_A}
+        store.add({"kind": "request", "udid": UDID_A, "value": "keep"})
+        def still_booted(stop_capture):
+            stop_capture()
+            return {UDID_A: "Booted"}
+        self.run_mocked(store, [UDID_A], still_booted, process_step=lambda *_: None)
+        self.assertEqual(store.active, {UDID_A})
+        self.assertTrue(any(e.get("value") == "keep" for e in store.snapshot()["events"]))
+
+    def test_identity_lookup_exception_declines_capture(self) -> None:
+        with mock.patch.object(identity, "process", side_effect=OSError("metadata unavailable")):
+            self.assertIsNone(identity.identify(123, {UDID_A: {"pid": 100, "start": [1, 100]}}))
+
     def test_only_exact_shutdown_device_is_purged(self) -> None:
         store = poc.Store()
         store.active = {UDID_A, UDID_B}

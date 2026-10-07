@@ -36,9 +36,10 @@
     config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     self.session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
     self.pinnedSession = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
+    NSString *base = NSProcessInfo.processInfo.environment[@"SIMPORTAL_PROBE_BASE_URL"] ?: @"https://127.0.0.1:19443";
     [self record:@{@"kind": @"launched"}];
     for (NSString *route in @[@"/json", @"/sse", @"/gzip-sse", @"/large", @"/pinned"]) {
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[@"https://127.0.0.1:19443" stringByAppendingString:route]]];
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[base stringByAppendingString:route]]];
         if ([route isEqualToString:@"/json"]) {
             request.HTTPMethod = @"POST";
             request.HTTPBody = [@"{\"message\":\"synthetic-request\",\"password\":\"synthetic-secret\"}" dataUsingEncoding:NSUTF8StringEncoding];
@@ -48,7 +49,7 @@
         NSURLSession *session = [route isEqualToString:@"/pinned"] ? self.pinnedSession : self.session;
         [[session dataTaskWithRequest:request] resume];
     }
-    [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://127.0.0.1:19443/webkit"]]];
+    [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:[base stringByAppendingString:@"/webkit"]]]];
     return YES;
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completion {

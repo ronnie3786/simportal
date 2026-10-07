@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 import secrets
 import signal
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -172,10 +174,16 @@ def run(args):
     import fcntl
     with open(state / "owner.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return run_locked(args, state)
+        # mitmproxy auto-reloads -s scripts on modification. Freeze this run's
+        # adapter and imports so a checkout update cannot replace a live gate.
+        with tempfile.TemporaryDirectory(prefix="helper-", dir=state) as directory:
+            runtime = Path(directory)
+            for name in ("addon.py", "identity.py", "streaming.py"):
+                shutil.copyfile(HERE / name, runtime / name)
+            return run_locked(args, state, runtime)
 
 
-def run_locked(args, state):
+def run_locked(args, state, runtime):
     udids = {str(uuid.UUID(u)).upper() for u in args.udid}
     current = devices()
     if any(current.get(u) != "Booted" for u in udids):
@@ -208,9 +216,14 @@ def run_locked(args, state):
         spec += ",com.apple.WebKit.Networking,nsurlsessiond"
     command = [str(Path(sys.executable).with_name("mitmdump")), "--mode", "local:" + spec,
                "--set", "confdir=" + str(ca), "--set", "flow_detail=0",
-               "--set", "termlog_verbosity=warn", "-s", str(HERE / "addon.py")]
+               "--set", "termlog_verbosity=warn", "-s", str(runtime / "addon.py")]
     if args.upstream_ca:
-        command += ["--set", "ssl_verify_upstream_trusted_ca=" + str(Path(args.upstream_ca).resolve())]
+        # mitmproxy's option REPLACES its normal CA file. Preserve public roots
+        # and add only the operator-specified fixture CA to this private bundle.
+        import certifi
+        upstream_bundle = state / "upstream-ca-bundle.pem"
+        upstream_bundle.write_bytes(Path(certifi.where()).read_bytes() + b"\n" + Path(args.upstream_ca).expanduser().read_bytes())
+        command += ["--set", "ssl_verify_upstream_trusted_ca=" + str(upstream_bundle)]
     child = subprocess.Popen(command, env=env, pass_fds=(write_fd,), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     os.close(write_fd)
     ready = threading.Event()
@@ -264,7 +277,16 @@ def run_locked(args, state):
                 continue  # A query failure is not evidence of simulator shutdown.
             for u in list(store.active):
                 boot = process(boots[u]["pid"])
-                if current.get(u) == "Shutdown" or not boot or boot["start"] != boots[u]["start"]:
+                changed_boot = boot is not None and boot["start"] != boots[u]["start"]
+                if boot is None and current.get(u) != "Shutdown":
+                    # An unreadable PID alone is not proof of shutdown. Confirm
+                    # a different live boot, or preserve the existing history.
+                    try:
+                        fresh_boot = simulator_boots({u}).get(u)
+                        changed_boot = fresh_boot is not None and fresh_boot != boots[u]
+                    except (OSError, subprocess.SubprocessError, ValueError):
+                        changed_boot = False
+                if current.get(u) == "Shutdown" or changed_boot:
                     store.purge(u)
                     store.add({"kind": "simulator_shutdown", "simulator": u})
                     print(json.dumps({"status": "purged", "udid": u}), flush=True)

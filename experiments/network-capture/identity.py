@@ -44,6 +44,15 @@ def simulator_boots(udids):
 
 def identify(pid, boots):
     """Return only an exact, still-running approved simulator boot ancestor."""
+    try:
+        return _identify(pid, boots)
+    except Exception:
+        # mitmproxy normally continues after an addon exception. Make missing
+        # OS metadata an explicit no-capture decision, never default decryption.
+        return None
+
+
+def _identify(pid, boots):
     original = process(pid) if pid else None
     current = original
     visited = set()

@@ -12,6 +12,6 @@ else
   printf '%s\n' 'Install uv first: brew install uv' >&2
   exit 1
 fi
-"$uv_bin" venv --python 3.12 "$state_dir/venv"
+"$uv_bin" venv --python 3.12 --allow-existing "$state_dir/venv"
 "$uv_bin" pip install --python "$state_dir/venv/bin/python" 'mitmproxy==12.2.3' 'mitmproxy-rs==0.12.11' 'mitmproxy-macos==0.12.11'
 printf '%s\n' 'Setup complete. No system proxy or host certificate trust was changed.'

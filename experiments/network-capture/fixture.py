@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic HTTPS/SSE endpoint; only binds loopback, no external services."""
+"""Synthetic HTTPS/SSE endpoint; loopback by default, optional interface bind."""
 import argparse
 import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +11,7 @@ import time
 import zlib
 
 
-def certificates(path):
+def certificates(path, host="127.0.0.1"):
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -24,7 +24,9 @@ def certificates(path):
     root_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "SimPortal Synthetic Fixture CA")])
     root = x509.CertificateBuilder().subject_name(root_name).issuer_name(root_name).public_key(root_key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=1)).not_valid_after(now + datetime.timedelta(days=7)).add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True).sign(root_key, hashes.SHA256())
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    cert = x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])).issuer_name(root_name).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=1)).not_valid_after(now + datetime.timedelta(days=7)).add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False).add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True).sign(root_key, hashes.SHA256())
+    addresses = list({"127.0.0.1", host})
+    names = [x509.DNSName("localhost")] + [x509.IPAddress(ipaddress.ip_address(ip)) for ip in addresses]
+    cert = x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])).issuer_name(root_name).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=1)).not_valid_after(now + datetime.timedelta(days=7)).add_extension(x509.SubjectAlternativeName(names), critical=False).add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True).sign(root_key, hashes.SHA256())
     (path / "root.pem").write_bytes(root.public_bytes(serialization.Encoding.PEM))
     (path / "server.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     (path / "server.der").write_bytes(cert.public_bytes(serialization.Encoding.DER))
@@ -90,9 +92,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--port", type=int, default=19443)
+    parser.add_argument("--bind", default="127.0.0.1", help="Bind a specific interface address for local-capture testing")
     args = parser.parse_args()
-    certificates(args.state)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    certificates(args.state, args.bind)
+    server = ThreadingHTTPServer((args.bind, args.port), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.state / "server.pem", args.state / "server.key")
     server.socket = context.wrap_socket(server.socket, server_side=True)
