@@ -1,8 +1,9 @@
 // SimPortal web UI: the shelf (pick a simulator), the viewer (use it), a ⌘K switcher everywhere.
 import { mountViewer } from './viewer.js';
+import { mountStorage } from './storage.js';
 
 const $app = document.getElementById('app');
-export const store = { devices: [], focus: null, session: null, listeners: new Set() };
+export const store = { devices: [], focus: null, session: null, loaded: false, listeners: new Set() };
 
 // --- utilities ------------------------------------------------------------------
 
@@ -20,6 +21,15 @@ export function h(tag, attrs = {}, ...children) {
 }
 
 export const icons = {
+  portal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="3" width="14" height="18" rx="5"/><path d="M9 7h6M9 17h6M3 12h5m8 0h5"/></svg>',
+  arrow: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 10h12m-5-5 5 5-5 5"/></svg>',
+  phone: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5" y="2.5" width="10" height="15" rx="2.5"/><path d="M8 5h4m-3.5 10h3"/></svg>',
+  tablet: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="2.5" width="14" height="15" rx="2"/><path d="M8 15h4"/></svg>',
+  monitor: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="3.5" width="15" height="10" rx="2"/><path d="M10 14v3m-4 0h8"/></svg>',
+  disk: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m3 11 2-7h10l2 7"/><rect x="3" y="10" width="14" height="6" rx="2"/><path d="M12 13h2"/></svg>',
+  sun: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="10" cy="10" r="3.5"/><path d="M10 1v2m0 14v2M1 10h2m14 0h2M3.6 3.6 5 5m10 10 1.4 1.4m0-12.8L15 5M5 15l-1.4 1.4"/></svg>',
+  moon: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M16.7 12.2A7 7 0 0 1 7.8 3.3a7 7 0 1 0 8.9 8.9Z"/></svg>',
+  code: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m6 6-4 4 4 4m8-8 4 4-4 4m-3-10-2 12"/></svg>',
   home: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9.5 10 4l7 5.5V16a1 1 0 0 1-1 1h-3.5v-4.5h-5V17H4a1 1 0 0 1-1-1V9.5Z"/></svg>',
   lock: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>',
   camera: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a1.5 1.5 0 0 1 1.5-1.5h2L8 3.5h4l1.5 2h2A1.5 1.5 0 0 1 17 7v8a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15V7Z"/><circle cx="10" cy="11" r="3"/></svg>',
@@ -32,10 +42,10 @@ export const icons = {
   pinned: '<svg viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.6"><path d="M7.5 3.5h5l-.7 4.5 2.7 2.5v1h-9v-1L8.2 8l-.7-4.5Z"/><path d="M10 11.5V17" fill="none"/></svg>',
   power: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3v6.5M6 5.8a6 6 0 1 0 8 0"/></svg>',
 };
-export const icon = (name) => h('span', { html: icons[name], style: 'display:contents' });
+export const icon = (name) => h('span', { html: icons[name], class: 'glyph', 'aria-hidden': 'true' });
 
-export async function api(method, url, body, { raw = false } = {}) {
-  const init = { method, headers: {}, credentials: 'same-origin' };
+export async function api(method, url, body, { raw = false, signal } = {}) {
+  const init = { method, headers: {}, credentials: 'same-origin', signal };
   if (body instanceof Blob || body instanceof ArrayBuffer) init.body = body;
   else if (body !== undefined) {
     init.body = JSON.stringify(body);
@@ -51,7 +61,7 @@ export async function api(method, url, body, { raw = false } = {}) {
     try {
       msg = (await res.json()).error || msg;
     } catch {}
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return raw ? res : res.json();
 }
@@ -88,6 +98,7 @@ function connectEvents() {
     const data = JSON.parse(e.data);
     store.devices = data.devices;
     store.focus = data.focus;
+    store.loaded = true;
     for (const fn of store.listeners) fn('devices');
   });
   events.addEventListener('focus', (e) => {
@@ -142,8 +153,9 @@ async function route() {
   if (!store.session.authenticated) return navigate('/login?next=' + encodeURIComponent(path + location.search), { replace: true });
   connectEvents();
   const m = path.match(/^\/d\/(.+)$/);
-  if (m) cleanup = mountViewer($app, { ref: decodeURIComponent(m[1]) });
+  if (m) cleanup = mountViewer($app, { ref: decodeURIComponent(m[1]), display: new URLSearchParams(location.search).get('display') === 'carplay' ? 'carplay' : 'main' });
   else if (path === '/watch') cleanup = mountViewer($app, { follow: true });
+  else if (path === '/storage') cleanup = mountStorage($app);
   else cleanup = renderShelf();
 }
 
@@ -151,19 +163,35 @@ async function route() {
 
 export function topbar(...middle) {
   const s = store.session || {};
-  return h(
-    'header',
-    { class: 'topbar' },
-    h('a', { class: 'brand', href: '/', 'data-nav': true }, h('b', {}, 'SimPortal'), h('span', {}, s.host ? `on ${s.host}` : '')),
+  const viewer = middle.length > 0;
+  const themeButton = h('button', { class: 'btn quiet icon theme-toggle', onclick: () => {
+    const modes = ['system', 'light', 'dark'];
+    const next = modes[(modes.indexOf(document.documentElement.dataset.theme || 'system') + 1) % modes.length];
+    if (next === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('simportal.theme', next); } catch {}
+    updateTheme();
+  } });
+  function updateTheme() {
+    const mode = document.documentElement.dataset.theme || 'system';
+    themeButton.replaceChildren(icon({ system: 'monitor', light: 'sun', dark: 'moon' }[mode]));
+    themeButton.title = `Appearance: ${mode}. Switch to ${{ system: 'light', light: 'dark', dark: 'system' }[mode]}.`;
+    themeButton.setAttribute('aria-label', themeButton.title);
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--bench').trim();
+    if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+  }
+  updateTheme();
+  return h('header', { class: `topbar${viewer ? ' viewer-bar' : ''}` },
+    h('a', { class: 'brand', href: '/', 'data-nav': true, 'aria-label': 'SimPortal workbench' }, h('span', { class: 'brand-mark' }, icon('portal')), h('b', {}, 'SimPortal')),
     ...middle,
-    h('div', { class: 'spacer' }),
-    h(
-      'button',
-      { class: 'btn search-trigger', onclick: () => openPalette(), 'aria-label': 'Find a simulator' },
-      h('span', { style: 'display:flex;gap:8px;align-items:center' }, icon('search'), h('span', { class: 'label' }, 'Find a simulator')),
-      h('span', { class: 'kbd' }, `${mod}K`),
+    h('nav', { class: 'main-nav', 'aria-label': 'Main navigation' },
+      h('a', { href: '/', 'data-nav': true, 'aria-label': 'Workbench', 'aria-current': location.pathname === '/' ? 'page' : null }, icon('monitor'), h('span', {}, 'Workbench')),
+      h('a', { href: '/storage', 'data-nav': true, 'aria-label': 'Storage', 'aria-current': location.pathname === '/storage' ? 'page' : null }, icon('disk'), h('span', {}, 'Storage')),
     ),
-    h('span', { class: 'net', title: s.tailnetUrl ? `Reachable on your tailnet at ${s.tailnetUrl}` : 'Only reachable on this Mac' }, h('span', { class: `led ${s.tailnetUrl ? 'on' : ''}` }), h('span', { class: 'label' }, s.tailnetUrl ? 'Tailnet' : 'Local only')),
+    h('div', { class: 'spacer' }),
+    h('span', { class: 'net', title: s.tailnetUrl ? `Private tailnet · ${s.host || 'this Mac'}` : `Local connection · ${s.host || 'this Mac'}` }, h('span', { class: 'net-dot' }), h('span', { class: 'label' }, s.tailnetUrl ? 'Private tailnet' : 'Local workspace')),
+    h('button', { class: 'btn search-trigger', onclick: () => openPalette(), 'aria-label': 'Find a simulator' }, icon('search'), h('span', { class: 'label' }, 'Quick switch'), h('span', { class: 'kbd' }, `${mod}K`)),
+    themeButton,
   );
 }
 
@@ -180,7 +208,8 @@ function renderShelf() {
   let family = sessionStorageGet('simportal.family') || 'all';
   let thumbTimer = null;
   const root = h('div');
-  const page = h('main', { class: 'page' });
+  const page = h('main', { class: 'page workbench-page' });
+  const search = h('input', { class: 'field library-search', type: 'search', placeholder: 'Name, device or OS…', 'aria-label': 'Filter devices by name, model or runtime', oninput: () => { query = search.value; draw(); } });
   root.append(topbar(), page);
   $app.replaceChildren(root);
 
@@ -189,23 +218,17 @@ function renderShelf() {
   }
 
   function standee(d) {
-    const scr = d.screen || { width: 1206, height: 2622 };
-    const standH = window.innerWidth <= 860 ? 180 : 232;
-    let hgt = standH - 12;
-    let w = (hgt * scr.width) / scr.height;
-    if (w > 190) {
-      w = 190;
-      hgt = (w * scr.height) / scr.width;
-    }
-    const glass = h('span', { class: 'glass', style: `width:${Math.round(w)}px;height:${Math.round(hgt)}px` }, h('img', { src: thumbSrc(d), alt: '', loading: 'lazy', 'data-thumb': d.udid, onerror: (e) => (e.target.style.visibility = 'hidden') }));
+    const [width, height] = ({ ipad: [768, 1024], tv: [1920, 1080], watch: [198, 242], vision: [1920, 1080] })[d.family] || [402, 874];
+    const scr = d.screen?.width > 0 && d.screen?.height > 0 ? d.screen : { width, height };
+    const glass = h('span', { class: 'glass', style: `--screen-ratio:${scr.width / scr.height}` }, h('span', { class: 'screen-placeholder', 'aria-hidden': 'true' }, icon('portal'), h('small', {}, 'Awaiting preview')), h('img', { src: thumbSrc(d), alt: '', loading: 'lazy', 'data-thumb': d.udid, onload: (e) => { e.target.style.visibility = ''; e.target.parentElement.classList.add('has-preview'); }, onerror: (e) => { e.target.style.visibility = 'hidden'; e.target.parentElement.classList.remove('has-preview'); } }));
     return h(
       'a',
-      { class: `standee ${d.family}`, href: devUrl(d), 'data-nav': true, title: `Open ${d.name}` },
-      h('span', { class: 'stand' }, h('span', { class: 'unit' }, glass, d.focused ? h('span', { class: 'tape focus-flag', title: 'Agents and the watch page use this simulator' }, 'focus') : null)),
+      { class: `standee ${d.family}${d.focused ? ' is-focused' : ''}`, href: devUrl(d), 'data-nav': true, 'data-control': `preview-${d.udid}`, title: `Open ${d.name}` },
+      h('span', { class: 'stand' }, h('span', { class: 'unit' }, glass, d.focused ? h('span', { class: 'tape focus-flag', title: 'Agents and the watch page use this simulator' }, 'Agent focus') : null)),
       h(
         'span',
         { class: 'standee-label' },
-        h('span', { class: 'tape' }, h('span', { class: 'led on' }), h('span', { class: 'name' }, d.name)),
+        h('span', { class: 'device-caption' }, h('span', { class: 'led on' }), h('span', { class: 'name' }, d.name)),
         h('span', { class: 'meta' }, deviceMeta(d)),
         d.viewers ? h('span', { class: 'watchers' }, `${d.viewers} watching`) : null,
       ),
@@ -222,21 +245,26 @@ function renderShelf() {
     };
     return h(
       'div',
-      { class: 'row' },
-      h('span', { class: `led ${d.booted ? 'on' : d.state === 'Booting' ? 'busy' : ''}`, title: d.state }),
-      h('span', { class: 'name', title: d.name }, d.name, ...(d.aliases || []).map((a) => h('span', { class: 'alias' }, '@' + a))),
+      { class: 'row', role: 'listitem' },
+      h('span', { class: `device-type-icon ${d.state === 'Booting' ? 'is-booting' : ''}`, title: d.state }, icon(d.family === 'iphone' ? 'phone' : d.family === 'ipad' ? 'tablet' : 'monitor')),
+      h('span', { class: 'row-identity' }, h('span', { class: 'name', title: d.name }, d.name, ...(d.aliases || []).map((a) => h('span', { class: 'alias' }, '@' + a))), h('span', { class: 'mobile-meta' }, deviceMeta(d))),
       h('span', { class: 'type' }, d.deviceType.name),
       h('span', { class: 'os' }, d.runtime.name),
       h(
         'span',
         { class: 'actions' },
-        h('button', { class: 'btn quiet icon small', title: d.pinned ? 'Unpin' : 'Pin to the top', 'aria-label': d.pinned ? 'Unpin' : 'Pin', onclick: () => api('PUT', `/api/devices/${d.udid}/pin`, { pinned: !d.pinned }).catch((e) => toast(e.message, { error: true })) }, icon(d.pinned ? 'pinned' : 'pin')),
-        h('button', { class: 'btn small', onclick: open }, d.booted ? 'Open' : 'Boot and open'),
+        h('button', { class: 'btn quiet icon small', 'data-control': `pin-${d.udid}`, 'aria-pressed': String(!!d.pinned), title: d.pinned ? 'Unpin' : 'Pin to the top', 'aria-label': d.pinned ? 'Unpin' : 'Pin', onclick: () => api('PUT', `/api/devices/${d.udid}/pin`, { pinned: !d.pinned }).catch((e) => toast(e.message, { error: true })) }, icon(d.pinned ? 'pinned' : 'pin')),
+        h('button', { class: 'btn small row-open', 'data-control': `open-${d.udid}`, 'aria-label': `${d.booted ? 'Open' : 'Boot and open'} ${d.name}`, onclick: open }, d.state === 'Booting' ? 'Opening…' : d.booted ? 'Open' : 'Boot', icon('arrow')),
       ),
     );
   }
 
   function draw() {
+    const inputFocused = document.activeElement === search;
+    const selection = inputFocused ? [search.selectionStart, search.selectionEnd] : null;
+    const control = document.activeElement?.dataset?.control;
+    const scroll = page.querySelector('.shelf-row')?.scrollLeft || 0;
+    const agentOpen = page.querySelector('.agent-card')?.open || false;
     const all = store.devices;
     const matches = query ? filter(all, query) : all;
     const booted = matches.filter((d) => d.booted);
@@ -247,36 +275,44 @@ function renderShelf() {
       .sort((a, b) => (b.pinned - a.pinned) || ((familyOrder[a.family] ?? 2) - (familyOrder[b.family] ?? 2)));
     const focused = all.find((d) => d.focused);
     page.replaceChildren(
-      h('div', { class: 'section-head' }, h('h2', {}, 'Running'), h('span', { class: 'count' }, booted.length ? `${booted.length} booted` : ''), h('div', { class: 'spacer' }), query ? h('button', { class: 'btn small quiet', onclick: () => ((query = ''), draw()) }, `Clear "${query}"`) : null),
-      h(
-        'div',
-        { class: 'shelf' },
-        booted.length
+      h('section', { class: 'workspace-hero' },
+        h('div', {}, h('p', { class: 'eyebrow' }, 'A home for your simulators'), h('h1', {}, 'Your device workbench', h('span', { class: 'hero-period', 'aria-hidden': 'true' }, '.')), h('p', { class: 'hero-description' }, 'Live screens. Familiar tools. A little more room to build.')),
+        h('div', { class: 'workspace-summary' }, h('div', { class: 'workspace-counts' }, h('span', {}, h('i', { class: `led${all.some((d) => d.booted) ? ' on' : ''}` }), h('b', {}, store.loaded ? all.filter((d) => d.booted).length : '—'), ' running'), h('span', {}, h('b', {}, store.loaded ? all.length : '—'), ' devices')), h('a', { class: 'btn primary', href: '/watch', 'data-nav': true }, 'Follow focus', icon('arrow'))),
+      ),
+      h('section', { class: 'bench-room', 'aria-label': 'Running simulators' },
+        h('div', { class: 'bench-heading' }, h('div', {}, h('span', { class: 'eyebrow' }, '01 / Live workspace'), h('h2', {}, 'On the bench', h('span', { class: 'count' }, booted.length))), h('span', { class: 'bench-hint' }, 'Pick a screen. Make it yours.', icon('arrow'))),
+        h('div', { class: 'shelf' }, booted.length
           ? h('div', { class: 'shelf-row' }, booted.map(standee))
-          : h('div', { class: 'shelf-empty' }, all.length ? (query ? 'Nothing running matches.' : 'Nothing is running. Boot a simulator from the list below.') : 'Loading simulators…'),
+          : h('div', { class: 'shelf-empty' }, h('span', { class: 'empty-device', 'aria-hidden': 'true' }, icon('phone')), h('div', {}, h('h3', {}, !store.loaded ? 'Setting up the workbench…' : query ? 'No matching screens' : 'A quiet workbench'), h('p', {}, !store.loaded ? 'Looking for your simulators.' : query ? 'Try a different name, device or OS.' : all.length ? 'Boot a device from the library below to bring it here.' : 'Create a simulator in Xcode or with the CLI to get started.')))),
+        h('div', { class: 'bench-footer' }, h('span', {}, h('span', { class: 'focus-indicator' }), focused ? `Agent focus · ${focused.name}` : 'No device in focus'), h('span', {}, 'Screen previews refresh automatically')),
       ),
       h(
         'div',
-        { class: 'section-head' },
-        h('h2', {}, 'Switched off'),
-        h('span', { class: 'count' }, String(rest.length)),
+        { class: 'section-head library-heading' },
+        h('div', {}, h('p', { class: 'eyebrow' }, '02 / Ready when you are'), h('h2', {}, 'Device library', h('span', { class: 'count' }, String(rest.length)))),
+        h('label', { class: 'search-field' }, icon('search'), search),
         h('div', { class: 'spacer' }),
         h(
           'div',
           { class: 'filters', role: 'group', 'aria-label': 'Filter by device' },
-          [['all', 'All'], ...FAMILIES].map(([k, label]) => h('button', { class: 'chip', 'aria-pressed': String(family === k), onclick: () => ((family = k), sessionStorageSet('simportal.family', k), draw()) }, label)),
+          [['all', 'All'], ...FAMILIES].map(([k, label]) => h('button', { class: 'chip', 'data-control': `family-${k}`, 'aria-pressed': String(family === k), onclick: () => ((family = k), sessionStorageSet('simportal.family', k), draw()) }, label)),
         ),
       ),
-      h('div', { class: 'drawer' }, rest.map(row), rest.length ? null : h('p', { class: 'shelf-empty', style: 'height:auto' }, 'None.')),
-      agentCard(focused),
+      h('div', { class: 'drawer', role: 'list', 'aria-label': 'Device library' }, rest.map(row), rest.length ? null : h('div', { class: 'library-empty' }, icon('search'), h('h3', {}, query ? 'Nothing matches this filter' : 'All clear'), h('p', {}, query ? 'Try fewer words or a different device family.' : 'There are no standby devices in this group.'))),
+      agentCard(focused, agentOpen),
+      h('footer', { class: 'page-footer' }, h('span', {}, icon('portal'), 'SimPortal'), h('span', {}, 'Your simulators. Your machine.')),
     );
+    const shelfRow = page.querySelector('.shelf-row');
+    if (shelfRow) shelfRow.scrollLeft = scroll;
+    if (inputFocused) { search.focus({ preventScroll: true }); search.setSelectionRange(...selection); }
+    else if (control) [...page.querySelectorAll('[data-control]')].find((el) => el.dataset.control === control)?.focus({ preventScroll: true });
   }
 
   function refreshThumbs() {
     if (document.hidden) return;
     for (const img of page.querySelectorAll('img[data-thumb]')) {
       const next = new Image();
-      next.onload = () => (img.src = next.src, (img.style.visibility = ''));
+      next.onload = () => { img.src = next.src; img.style.visibility = ''; img.parentElement?.classList.add('has-preview'); };
       next.src = `/api/devices/${img.dataset.thumb}/thumb?t=${Date.now()}`;
     }
   }
@@ -298,16 +334,16 @@ function renderShelf() {
   };
 }
 
-function agentCard(focused) {
+function agentCard(focused, open = false) {
   const target = focused ? focused.slug : '<name>';
   return h(
-    'section',
-    { class: 'agent-card' },
-    h('h3', {}, 'Working with a coding agent'),
-    h('p', {}, focused ? `Agents act on the focused simulator, ${focused.name}, unless told otherwise. Opening a simulator here focuses it.` : 'Open a simulator to focus it. Agents act on the focused simulator unless told otherwise.'),
+    'details',
+    { class: 'agent-card', open },
+    h('summary', { 'data-control': 'agent-details' }, h('span', { class: 'agent-symbol' }, icon('code')), h('span', {}, h('b', {}, 'Good company for your coding agent'), h('small', {}, 'Connect through the CLI, HTTP API or MCP.')), h('span', { class: 'agent-chevron' }, icon('arrow'))),
+    h('div', { class: 'agent-card-body' }, h('p', {}, focused ? `Agents act on the focused simulator, ${focused.name}, unless told otherwise. Opening a simulator here focuses it.` : 'Open a simulator to focus it. Agents act on the focused simulator unless told otherwise.'),
     copyLine(`simportal use ${target}`),
     copyLine(`claude mcp add simportal -- node ${store.session?.cliPath || 'bin/simportal.js'} mcp`),
-    h('p', {}, 'Watch whatever the agent picks: ', h('a', { href: '/watch', 'data-nav': true }, 'follow the focused simulator'), '.'),
+    h('p', {}, 'Watch whatever the agent picks: ', h('a', { href: '/watch', 'data-nav': true }, 'follow the focused simulator'), '.')),
   );
 }
 

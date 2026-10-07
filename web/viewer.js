@@ -25,7 +25,8 @@ async function canDecodeH264() {
   return h264Support;
 }
 
-export function mountViewer(container, { ref, follow = false }) {
+export function mountViewer(container, { ref, follow = false, display = 'main' }) {
+  const carplay = display === 'carplay';
   let device = null;
   let ws = null;
   let wsTimer = null;
@@ -61,10 +62,10 @@ export function mountViewer(container, { ref, follow = false }) {
   const dock = h(
     'div',
     { class: 'dock' },
-    h('button', { class: 'btn', onclick: () => pressButton('home'), title: `Home (${mod}⇧H)` }, icon('home'), 'Home'),
-    h('button', { class: 'btn', onclick: () => pressButton('lock'), title: `Lock (${mod}L while typing into the simulator)` }, icon('lock'), 'Lock'),
+    carplay ? null : h('button', { class: 'btn', onclick: () => pressButton('home'), title: `Home (${mod}⇧H)` }, icon('home'), 'Home'),
+    carplay ? null : h('button', { class: 'btn', onclick: () => pressButton('lock'), title: `Lock (${mod}L while typing into the simulator)` }, icon('lock'), 'Lock'),
     h('button', { class: 'btn', onclick: () => screenshot(), title: `Screenshot (${mod}S)` }, icon('camera'), 'Screenshot'),
-    touchUI ? h('button', { class: 'btn', onclick: () => keySink.focus(), title: 'Show keyboard' }, icon('keyboard'), 'Keyboard') : null,
+    !carplay && touchUI ? h('button', { class: 'btn', onclick: () => keySink.focus(), title: 'Show keyboard' }, icon('keyboard'), 'Keyboard') : null,
     h('button', { class: 'btn menu-btn', onclick: () => toggleMobilePanel() }, icon('panel'), 'Tools'),
   );
   const stage = h('div', { class: 'stage' }, statusLine, deviceEl, dock, kbdHint, keySink);
@@ -73,6 +74,7 @@ export function mountViewer(container, { ref, follow = false }) {
   const switcher = h('button', { class: 'btn switcher', onclick: () => openPalette(), title: `Switch simulator (${mod}K)` }, h('span', { class: 'led' }), h('span', { class: 'name' }, follow ? 'Following focus' : 'Loading…'));
   const panelToggle = h('button', { class: 'btn quiet icon', title: 'Show or hide tools', 'aria-label': 'Toggle tools panel', onclick: () => togglePanel() }, icon('panel'));
   const bar = topbar(h('a', { class: 'btn quiet icon', href: '/', 'data-nav': true, title: 'Back to the shelf', 'aria-label': 'Back to the shelf' }, icon('back')), switcher);
+  if (!follow) bar.append(h('a', { class: 'btn quiet', href: carplay ? `/d/${encodeURIComponent(ref)}` : `/d/${encodeURIComponent(ref)}?display=carplay`, 'data-nav': true }, carplay ? 'iPhone display' : 'CarPlay display'));
   bar.append(panelToggle);
   const veil = h('div', { class: 'drop-veil', hidden: true }, 'Drop a zipped simulator build to install it');
   container.replaceChildren(h('div', {}, bar, view, veil));
@@ -91,11 +93,11 @@ export function mountViewer(container, { ref, follow = false }) {
     const hgt = frameH || scr?.height || 2622;
     const ar = hgt / w;
     const tablet = device && device.family !== 'iphone';
-    const f = tablet ? 0.028 : 0.042; // bezel as a fraction of screen width
+    const f = carplay ? 0.018 : tablet ? 0.028 : 0.042; // bezel as a fraction of screen width
     const rect = stage.getBoundingClientRect();
     const reserved = statusLine.offsetHeight + dock.offsetHeight + kbdHint.offsetHeight + 3 * 14 + 36;
     const availW = Math.max(120, rect.width - 32);
-    const availH = Math.max(160, (touchUI ? window.innerHeight - 57 : rect.height) - reserved);
+    const availH = Math.max(160, Math.min(rect.height, window.innerHeight - bar.getBoundingClientRect().height) - reserved);
     const sw = Math.floor(Math.min(availW / (1 + 2 * f), availH / (ar + 2 * f)));
     const sh = Math.round(sw * ar);
     const pad = Math.round(sw * f);
@@ -140,7 +142,7 @@ export function mountViewer(container, { ref, follow = false }) {
     needKey = true;
     phase = 'Connecting';
     setOverlay(`Connecting to ${device.name}…`);
-    const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/devices/${encodeURIComponent(device.udid)}`);
+    const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/devices/${encodeURIComponent(device.udid)}${carplay ? '?display=carplay' : ''}`);
     sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.onopen = () => {
@@ -359,7 +361,7 @@ export function mountViewer(container, { ref, follow = false }) {
     if (!live || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
     screen.setPointerCapture(e.pointerId);
-    if (!touchUI) keySink.focus({ preventScroll: true });
+    if (!touchUI && !carplay) keySink.focus({ preventScroll: true });
     endWheel();
     const p = norm(e);
     lastPoint = p;
@@ -494,6 +496,7 @@ export function mountViewer(container, { ref, follow = false }) {
     kbdHint.classList.remove('active');
   });
   keySink.addEventListener('keydown', (e) => {
+    if (carplay) return;
     const cmdKey = isMacKey(e);
     if (cmdKey && e.shiftKey && e.code === 'KeyH') return e.preventDefault(), pressButton('home');
     if (cmdKey && e.code === 'KeyL') return e.preventDefault(), pressButton('lock');
@@ -514,6 +517,7 @@ export function mountViewer(container, { ref, follow = false }) {
     send({ type: 'key', usage, phase: 'down' });
   });
   keySink.addEventListener('keyup', (e) => {
+    if (carplay) return;
     const usage = CODE_TO_USAGE[e.code];
     if (!usage || !held.has(usage)) return;
     e.preventDefault();
@@ -521,11 +525,13 @@ export function mountViewer(container, { ref, follow = false }) {
     send({ type: 'key', usage, phase: 'up' });
   });
   keySink.addEventListener('paste', (e) => {
+    if (carplay) return;
     const text = e.clipboardData?.getData('text/plain');
     e.preventDefault();
     if (text) send({ type: 'paste', text });
   });
   keySink.addEventListener('beforeinput', (e) => {
+    if (carplay) return;
     // Phone/tablet soft keyboards and IME composition.
     if (e.inputType === 'deleteContentBackward') send({ type: 'key', usage: 0x2a, phase: 'press' });
     else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') send({ type: 'key', usage: 0x28, phase: 'press' });
@@ -543,7 +549,7 @@ export function mountViewer(container, { ref, follow = false }) {
   const onDocKey = (e) => {
     if (document.activeElement === keySink || isTyping(e.target)) return;
     const cmdKey = isMacKey(e);
-    if (cmdKey && e.shiftKey && e.code === 'KeyH') return e.preventDefault(), pressButton('home');
+    if (!carplay && cmdKey && e.shiftKey && e.code === 'KeyH') return e.preventDefault(), pressButton('home');
     if (cmdKey && e.code === 'KeyS') return e.preventDefault(), screenshot();
     if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === '[' || e.key === ']')) cycle(e.key === ']' ? 1 : -1);
   };
@@ -552,15 +558,16 @@ export function mountViewer(container, { ref, follow = false }) {
   // --- actions -------------------------------------------------------------------
 
   function pressButton(button) {
+    if (carplay) return;
     send({ type: 'button', button });
   }
 
   async function screenshot() {
     if (!device?.booted) return;
     try {
-      const res = await api('GET', `/api/devices/${device.udid}/screenshot?scale=pixels&format=png`, undefined, { raw: true });
+      const res = await api('GET', `/api/devices/${device.udid}/screenshot?scale=pixels&format=png${carplay ? '&display=carplay' : ''}`, undefined, { raw: true });
       const blob = await res.blob();
-      const a = h('a', { href: URL.createObjectURL(blob), download: `${device.slug}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png` });
+      const a = h('a', { href: URL.createObjectURL(blob), download: `${device.slug}${carplay ? '-carplay' : ''}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png` });
       document.body.append(a);
       a.click();
       a.remove();
@@ -590,7 +597,7 @@ export function mountViewer(container, { ref, follow = false }) {
     }
     takeFocus = !follow;
     if (!follow) {
-      history.replaceState(null, '', devUrl(d));
+      history.replaceState(null, '', devUrl(d) + (carplay ? '?display=carplay' : ''));
     }
     device = d;
     frameW = frameH = 0;
@@ -640,7 +647,7 @@ export function mountViewer(container, { ref, follow = false }) {
       h('span', { class: 'name' }, follow ? `Following: ${device.name}` : device.name),
       h('span', { class: 'os' }, device.runtime.name),
     );
-    document.title = `${device.name} – SimPortal`;
+    document.title = `${device.name}${carplay ? ' CarPlay' : ''} – SimPortal`;
   }
 
   function togglePanel() {

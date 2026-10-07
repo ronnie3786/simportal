@@ -8,28 +8,51 @@ Stream and control the iOS simulators on your Mac from any browser, and give cod
 - **Reach it from anywhere, privately.** The server only listens on your Mac. Optional Tailscale support gives you a tailnet-only HTTPS link for your laptop, iPad or phone.
 - **No dependencies.** A small Objective-C helper plus Node's standard library. No npm packages, no Simulator.app window capture, no Screen Recording permission.
 
-> SimPortal uses Apple's private CoreSimulator and SimulatorKit frameworks, like other simulator tools do. It's verified against Xcode 26.2, and a new Xcode can break it. `simportal doctor` and `simportal selftest` tell you quickly. It isn't affiliated with Apple.
+> SimPortal uses Apple's private CoreSimulator and SimulatorKit frameworks, like other simulator tools do. Its end-to-end self-test passes with Xcode 26.2 / iOS 26.2 and Xcode 27.2 beta / iOS 26.2 and 27.0. See the [tested combinations and host caveat](#verified-combinations). A new Xcode can break it; `simportal doctor` and `simportal selftest` tell you quickly. It isn't affiliated with Apple.
+
+## Quick start
+
+On the Mac that runs your simulators (macOS with Xcode, and Node.js 22.13 or newer):
+
+```bash
+git clone https://github.com/ronnie3786/simportal.git && cd simportal
+native/build.sh                         # builds the native helper with clang (a few seconds)
+node bin/simportal.js open --browser    # starts the server and opens SimPortal in your browser
+```
+
+That's it. You get a shelf of your simulators: click one to stream it, or **Boot** one that's switched off. The server keeps running in the background on `127.0.0.1:4280`.
+
+Next steps, all optional:
+
+| Want to… | Run |
+|---|---|
+| Type `simportal` instead of `node bin/simportal.js` | `npm link` |
+| Check Xcode, the private APIs and your simulators | `simportal doctor` |
+| Open it from your iPhone, iPad or another Mac | `simportal tailscale enable` ([details](#reach-it-from-your-other-devices)) |
+| Let Claude Code drive your simulators | `claude mcp add simportal -- simportal mcp` |
+| Start the server at login | `simportal service install` |
+| See or share the access token | `simportal token` |
+
+## The workbench
+
+Running screens sit on a physical-style bench; the device library below supports name/model/OS filtering and family tabs. **Follow focus** watches whichever simulator the agent or user selects. The appearance button cycles system, light and dark themes, saved in this browser only. It does not change the simulated app's appearance.
+
+The viewer and **Storage** share the same responsive layout. Phone-sized screens use a tools sheet, while desktop keeps the inspector alongside the device. Fonts are local system fonts; no external font service is needed. Live inventory updates preserve filter input, keyboard focus, the scrolled bench and expanded agent instructions.
+
+Optional visual/interaction checks use installed Chrome and isolated synthetic data, not your simulators:
+
+```sh
+node scripts/workbench-ui-smoke.js
+node scripts/storage-ui-smoke.js
+```
+
+Set `SIMPORTAL_TEST_CHROME` for another installed Chromium executable, and `SIMPORTAL_UI_EVIDENCE` for screenshots. These scripts do not install browsers or boot simulators.
 
 ## Requirements
 
-- macOS with Xcode installed (`xcode-select -p` pointing at it). Verified with Xcode 26.2 and iOS 26.2 simulators on Apple silicon.
-- Node.js 22 or newer.
+- macOS with Xcode installed (`xcode-select -p` pointing at it, or `DEVELOPER_DIR` set before starting the server). Use a macOS version supported by your Xcode. Tested on Apple silicon with Xcode 26.2 / iOS 26.2 and Xcode 27.2 beta / iOS 26.2 and 27.0.
+- Node.js 22.13 or newer, including built-in SQLite for durable lifecycle operations. No npm packages are needed.
 - Optional: [Tailscale](https://tailscale.com), for access from other devices.
-
-## Install
-
-```bash
-git clone https://github.com/ronnie3786/simportal.git
-cd simportal
-native/build.sh          # builds bin/simbridge with clang
-npm link                 # optional: puts `simportal` on your PATH
-simportal doctor         # checks Xcode, the private APIs, your simulators
-simportal open --browser # boots/focuses a simulator and opens the viewer
-```
-
-Without `npm link`, run `node bin/simportal.js` wherever this README says `simportal`.
-
-The server starts itself on first use and listens on `127.0.0.1:4280`. `simportal token` prints the access token, and `simportal open --browser` signs your browser in for you. To start the server at login, run `simportal service install`.
 
 ### Reach it from your other devices
 
@@ -69,7 +92,39 @@ MCP (for Claude Code and other MCP clients):
 claude mcp add simportal -- simportal mcp
 ```
 
-There are also a Claude Code skill in [`skills/simportal`](skills/simportal/SKILL.md) and an HTTP API. [docs/agents.md](docs/agents.md) covers all three.
+A portable, agent-independent skill lives in [`skills/simportal`](skills/simportal/SKILL.md). Copy the whole directory into another project's configured skills folder; it includes its own references and MCP tool schemas, with no dependency on this checkout's docs. See [installation and archive packaging](docs/agent-skill.md). [The agent reference](docs/agents.md) covers CLI/MCP/device control.
+
+### Application integration
+
+Start with the [Companion/application integration guide](docs/integration.md) and [HTTP API reference](docs/api.md): connection/authentication, response models, durable retries, SSE, checkpoint selection and cleanup. The [viewer protocol](docs/viewer-protocol.md) documents custom streaming clients. Compilation and workflow authority remain with the calling project; no native Companion picker or scoped WebView grant is implied by these APIs.
+
+### Durable compiled-app portals
+
+For a new feature preview, use `simportal portal start` instead of scripting separate create/boot/install calls. The server stages an allowed local simulator `.app`, then creates, boots, installs, launches and verifies an initial H.264 frame plus the app's process. It returns stable portal/operation IDs immediately, persists step receipts, deduplicates retries by request ID and replays progress events after reconnect.
+
+```sh
+simportal capabilities --json
+simportal portal start --app /approved/builds/Example.app --name "Feature preview" \
+  --type com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro \
+  --runtime com.apple.CoreSimulator.SimRuntime.iOS-26-2 \
+  --request-id "<retained-client-uuid>" --json
+simportal operation watch <operation-id> --jsonl
+simportal portal status <portal-id> --json
+```
+
+Configure `lifecycle.artifactRoots` first; none are allowed by default. Interrupted effects are never blindly replayed, and cancellation/explicit stop never deletes simulator data. Read [the lifecycle API guide](docs/portals.md) for setup, HTTP/MCP, limits, recovery and the difference between historical readiness and a client displaying live video. Compilation and embedded WebView integration remain outside this API.
+
+### Multiple checkpoint builds
+
+A feature or agent session can retain several named checkpoint builds. `build register` saves an immutable app/digest with explicit project, feature, producing-session and checkpoint IDs, **without booting a simulator**. `build list` filters that catalog; `portal start --build-id` creates a preview of the exact saved bytes on demand. New builds never silently replace old ones, and several previews can share one registered artifact.
+
+[The build catalog guide](docs/builds.md) covers discovery of the allowed intake directory, folder layout, CLI/HTTP/MCP and workflow integration boundaries.
+
+### Storage and cleanup
+
+Open **Storage** in the browser toolbar to see disk capacity/free space and saved-build sizes. Builds **14+ days old** appear separately as potential cleanup options. Nothing expires automatically. Confirm deletion per build; active previews are protected. Cleanup removes only the registered managed copy, never original intake output, simulator devices/app data or Xcode caches. Build history and retry receipts remain.
+
+Agents can use `simportal storage --json`, `build delete ... --confirm`, or MCP `get_storage` / `delete_build`. [Cleanup scope, safety and recovery](docs/builds.md#storage-and-explicit-cleanup).
 
 ### Picking a simulator
 
@@ -92,12 +147,35 @@ simportal doctor     # are the private API shapes unchanged?
 simportal selftest   # video, touch, keyboard and buttons on a throwaway simulator
 ```
 
-To try a beta without switching your default Xcode, stop the server and run the self-test with `DEVELOPER_DIR`:
+### Verified combinations
+
+| Xcode | Simulator runtime | Result |
+|---|---|---|
+| 26.2 (17C52) | iOS 26.2 | End-to-end self-test passed |
+| 27.2 beta (27B5019j) | iOS 26.2 | End-to-end self-test passed, rechecked 2026-09-29 |
+| 27.2 beta (27B5019j) | iOS 27.0 (24A434) | All 8 end-to-end self-test checks passed, 2026-09-29; host caveat below |
+
+The self-test checks private API shapes, simulator creation and boot, H.264 frames, screenshots, input-triggered screen changes, and new simulator crash reports. It does not prove a particular app's install/launch behavior or embedded WebView compatibility.
+
+To try a beta without switching your default Xcode or stopping the live server, use an isolated server home and an unused port:
 
 ```bash
-simportal stop
-DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer simportal selftest
+(
+  export SIMPORTAL_HOME="$(mktemp -d /tmp/simportal-beta.XXXXXX)"
+  export SIMPORTAL_PORT=4281  # choose a port not already in use
+  export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+  trap 'node bin/simportal.js stop' EXIT
+  node bin/simportal.js selftest --runtime "iOS 26.2"
+)
 ```
+
+Set `DEVELOPER_DIR` before **starting** the server. Changing it on a CLI command does not change an already-running server's Xcode. The helper's `doctor` command inspects the CLI's environment, so that alone does not establish which Xcode a running server uses.
+
+**Before using a newly installed Xcode or importing a runtime:** the first `simctl` invocation can upgrade the shared CoreSimulator service, and runtime imports can also interrupt shared simulator processes. Either can shut down other booted simulators. An isolated SimPortal server does not isolate those Apple services. Coordinate a maintenance window with the Mac's owner first. Runtime downloads are separate and are never performed by the self-test.
+
+The iOS 27.0 installation initially encountered a cryptex registration error. Importing the downloaded DMG through `xcodebuild -importPlatform` produced a signature-verified image, but CoreSimulator retained an old runtime path until its registration settled and the user-level service and launch host were restarted again in an authorized maintenance window. The subsequent self-test passed. The import and earlier registration transition also produced SimLaunchHost crashes; no new simulator-process crash reports appeared during the final passing test and restoration.
+
+Do not treat a runtime listed as available as proof that boot or streaming works. Confirm the active path matches the verified image before testing, and coordinate any shared-service restart with its users. **Host caveat:** this successful test ran on macOS 26.2, below the Xcode beta's declared macOS 26.6 minimum. It proves the tested SimPortal operations on that machine, not an Apple-supported Xcode/host combination. A supported-host validation remains necessary.
 
 ## How it works
 

@@ -112,6 +112,8 @@ static uint64_t nowUs(void) {
 static id gDevice;
 static NSString *gUDID;
 static id gScreenDescriptor;
+static BOOL gCarPlay;
+static uint32_t gScreenID;
 
 static NSString *developerDir(void) {
   NSString *env = NSProcessInfo.processInfo.environment[@"DEVELOPER_DIR"];
@@ -128,12 +130,28 @@ static NSString *developerDir(void) {
   return out.length ? out : @"/Applications/Xcode.app/Contents/Developer";
 }
 
+static NSString *gSimulatorKitPath;
+
+/** SimulatorKit lives in Developer/Library/PrivateFrameworks up to Xcode 26 and in SharedFrameworks from Xcode 27. */
+static NSString *simulatorKitPath(void) {
+  NSString *dev = developerDir();
+  NSArray *candidates = @[
+    [dev stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"],
+    [dev stringByAppendingPathComponent:@"../SharedFrameworks/SimulatorKit.framework/SimulatorKit"],
+  ];
+  for (NSString *path in candidates) {
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) return path.stringByStandardizingPath;
+  }
+  return nil;
+}
+
 static NSString *loadFrameworks(void) {
   if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW)) {
     return [NSString stringWithFormat:@"CoreSimulator: %s", dlerror()];
   }
-  NSString *sk = [developerDir() stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
-  void *h = dlopen(sk.fileSystemRepresentation, RTLD_NOW);
+  gSimulatorKitPath = simulatorKitPath();
+  if (!gSimulatorKitPath) return [NSString stringWithFormat:@"SimulatorKit not found in %@", developerDir()];
+  void *h = dlopen(gSimulatorKitPath.fileSystemRepresentation, RTLD_NOW);
   if (!h) return [NSString stringWithFormat:@"SimulatorKit: %s", dlerror()];
   gIndigoMouse = (IndigoMouseFn)dlsym(h, "IndigoHIDMessageForMouseNSEvent");
   gIndigoButton = (IndigoButtonFn)dlsym(h, "IndigoHIDMessageForButton");
@@ -162,7 +180,9 @@ static long deviceState(void) {
   return ((long(*)(id, SEL))objc_msgSend)(gDevice, NSSelectorFromString(@"state"));
 }
 
-static id findMainScreenDescriptor(void) {
+// Match the adapter's screen properties, not displayClass (all external displays share 1).
+// simctl io <udid> enumerate labels screen type CarPlay and its screen ID the same way.
+static id findScreenDescriptor(void) {
   id io = MSG(gDevice, @"io");
   for (id port in MSG(io, @"ioPorts")) {
     id desc = MSG(port, @"descriptor");
@@ -170,7 +190,16 @@ static id findMainScreenDescriptor(void) {
     id state = MSG(desc, @"state");
     if (![state respondsToSelector:NSSelectorFromString(@"displayClass")]) continue;
     unsigned short displayClass = ((unsigned short(*)(id, SEL))objc_msgSend)(state, NSSelectorFromString(@"displayClass"));
-    if (displayClass == 0) return desc;
+    if (!gCarPlay && displayClass == 0) return desc;
+    if (gCarPlay && [desc respondsToSelector:NSSelectorFromString(@"screenProperties")]) {
+      id properties = MSG(desc, @"screenProperties");
+      // The CarPlay property can disappear after screenConfig power on, even while
+      // simctl still identifies this connected screen as CarPlay. The server passes
+      // the ID it verified against simctl enumerate; never select another external.
+      if ([properties respondsToSelector:NSSelectorFromString(@"screenID")] &&
+          ((uint32_t(*)(id, SEL))objc_msgSend)(properties, NSSelectorFromString(@"screenID")) == gScreenID)
+        return desc;
+    }
   }
   return nil;
 }
@@ -379,10 +408,10 @@ static void adoptSurface(IOSurfaceRef s) {
 }
 
 static BOOL refreshSurface(void) {
-  if (!gScreenDescriptor) gScreenDescriptor = findMainScreenDescriptor();
+  if (!gScreenDescriptor) gScreenDescriptor = findScreenDescriptor();
   if (!gScreenDescriptor) return NO;
   IOSurfaceRef s = (__bridge IOSurfaceRef)MSG(gScreenDescriptor, @"framebufferSurface");
-  if (!s) return NO;
+  if (!s) { adoptSurface(NULL); gScreenDescriptor = nil; return NO; }
   adoptSurface(s);
   return YES;
 }
@@ -529,7 +558,10 @@ static CGPoint clampPoint(double x, double y) {
 static void *touchMessage(uint64_t type, CGPoint p, CGPoint *p2) {
   CGPoint a = p;
   CGPoint b = p2 ? *p2 : CGPointZero;
-  return gIndigoMouse(&a, p2 ? &b : NULL, kTargetDigitizer, type, CGSizeMake(1.0, 1.0), 0);
+  // SimulatorKit's IndigoHIDTargetForScreen(screenID) maps screen 3 to 0x40000003.
+  // The phone retains its existing digitizer target. Never route CarPlay to the phone.
+  uint32_t target = gCarPlay ? (0x40000000u | gScreenID) : kTargetDigitizer;
+  return gIndigoMouse(&a, p2 ? &b : NULL, target, type, CGSizeMake(1.0, 1.0), 0);
 }
 
 // Moves arriving faster than SimulatorKit's ~16ms drag limit are coalesced to the latest.
@@ -800,8 +832,7 @@ static int doctor(void) {
   check(@"frameworks", err == nil, err ?: @"CoreSimulator and SimulatorKit load");
 
   if (!err) {
-    NSString *skPath = [dev stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
-    NSData *bin = [NSData dataWithContentsOfFile:skPath options:NSDataReadingMappedIfSafe error:nil];
+    NSData *bin = [NSData dataWithContentsOfFile:gSimulatorKitPath options:NSDataReadingMappedIfSafe error:nil];
     for (NSUInteger i = 0; i < sizeof(kExpectedPrototypes) / sizeof(kExpectedPrototypes[0]); i++) {
       NSString *expected = kExpectedPrototypes[i];
       NSString *fn = [[expected componentsSeparatedByString:@"("][0] componentsSeparatedByString:@"*"].lastObject;
@@ -851,7 +882,7 @@ static int doctor(void) {
     @"developerDir": dev,
     @"xcode": [NSString stringWithFormat:@"%@ (%@)", xcodeVersion ?: @"?", xcodeBuild ?: @"?"],
     @"coreSimulator": coreSimVersion ?: @"?",
-    @"verifiedAgainst": @"Xcode 26.2 (17C52)",
+    @"verifiedAgainst": @"Xcode 26.2 (17C52) / iOS 26.2; Xcode 27.2 beta (27B5019j) / iOS 26.2 and 27.0 (24A434); see README for host caveat",
     @"checks": checks,
     @"frameworks": err ?: @"ok",
   };
@@ -867,7 +898,7 @@ static int status(NSString *udid) {
   if (!err) {
     r[@"state"] = @(deviceState());
     if (deviceState() == kSimDeviceStateBooted) {
-      id desc = findMainScreenDescriptor();
+      id desc = findScreenDescriptor();
       IOSurfaceRef s = desc ? (__bridge IOSurfaceRef)MSG(desc, @"framebufferSurface") : NULL;
       r[@"framebuffer"] = s ? @{@"width": @(IOSurfaceGetWidth(s)), @"height": @(IOSurfaceGetHeight(s)), @"seed": @(IOSurfaceGetSeed(s))} : [NSNull null];
       BOOL hidPort = NO;
@@ -889,11 +920,21 @@ int main(int argc, const char *argv[]) {
     signal(SIGPIPE, SIG_IGN);
     if (argc >= 2 && strcmp(argv[1], "doctor") == 0) return doctor();
     if (argc >= 3 && strcmp(argv[1], "status") == 0) return status(@(argv[2]));
-    if (argc < 3 || strcmp(argv[1], "session") != 0) {
-      fprintf(stderr, "usage: simbridge session <udid>\n       simbridge status <udid>\n       simbridge doctor\n");
+    if (argc < 3 || strcmp(argv[1], "session") != 0 || (argc > 3 && (argc != 4 || strncmp(argv[3], "carplay:", 8) != 0))) {
+      fprintf(stderr, "usage: simbridge session <udid> [carplay:<screen-id>]\n       simbridge status <udid>\n       simbridge doctor\n");
       return 2;
     }
     gUDID = @(argv[2]);
+    gCarPlay = argc == 4;
+    if (gCarPlay) {
+      char *end = NULL;
+      unsigned long screenID = strtoul(argv[3] + 8, &end, 10);
+      if (!end || *end || screenID == 0 || screenID > UINT32_MAX) {
+        fprintf(stderr, "invalid CarPlay screen ID\n");
+        return 2;
+      }
+      gScreenID = (uint32_t)screenID;
+    }
     gOutQueue = dispatch_queue_create("simbridge.out", DISPATCH_QUEUE_SERIAL);
     gCaptureQueue = dispatch_queue_create("simbridge.capture", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     gInputQueue = dispatch_queue_create("simbridge.input", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
@@ -913,7 +954,7 @@ int main(int argc, const char *argv[]) {
     __block BOOL haveSurface = NO;
     dispatch_sync(gCaptureQueue, ^{ haveSurface = refreshSurface(); });
     if (!haveSurface) {
-      emitEvent(@{@"event": @"fatal", @"message": @"could not find the simulator's main display framebuffer"});
+      emitEvent(@{@"event": @"fatal", @"message": gCarPlay ? @"CarPlay display is not active. Open Simulator > I/O > External Displays > CarPlay for this device." : @"could not find the simulator's main display framebuffer"});
       dispatch_sync(gOutQueue, ^{});
       return 1;
     }
