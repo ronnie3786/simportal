@@ -1,3 +1,37 @@
 bin/simbridge
 node_modules/
 .DS_Store
+
+# Local credentials and operator configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+/.simportal/
+/config.json
+/state.json
+/config.local.*
+/secrets/
+
+# Runtime data, captured evidence and compiled apps
+*.log
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.app/
+*.ipa
+*.xcarchive/
+*.dSYM/
+/.build/
+/DerivedData/
+/artifacts/
+/evidence/
+/screenshots/
+/recordings/
