@@ -22,7 +22,7 @@ async function completed(service, operationId) {
   }
   throw new Error('operation did not settle');
 }
-function fixture(t, options = {}) {
+function fixture(t, options = {}, adapterSettings = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'simportal-build-test-'));
   const app = path.join(root, 'Input.app'), dir = path.join(root, 'ledger'), helper = path.join(root, 'helper');
   fs.mkdirSync(app); fs.writeFileSync(path.join(app, 'Info.plist'), JSON.stringify(info));
@@ -46,7 +46,7 @@ function fixture(t, options = {}) {
     async launch() { effects.push('launch'); return { pid: 42 }; },
     async shutdown(udid) { effects.push('shutdown'); Object.assign(devices.find((d) => d.udid === udid), { booted: false, state: 'Shutdown' }); },
   };
-  const real = createPortalAdapter({ sim, sessions: {}, helperPath: helper, dir, settings: { artifactRoots: [root], minFreeBytes: 0 }, releaseStream: async () => {} });
+  const real = createPortalAdapter({ sim, sessions: {}, helperPath: helper, dir, settings: { artifactRoots: [root], minFreeBytes: 0, ...adapterSettings }, releaseStream: async () => {} });
   const adapter = { ...real, perform: (step, context) => step === 'checking_stream' ? Promise.resolve({ kind: 'fixture_frame' }) : real.perform(step, context) };
   let service = new PortalService({ dir, adapter, ...options });
   t.after(async () => { service.close(); await wait(5); fs.rmSync(root, { recursive: true, force: true }); });
@@ -54,6 +54,15 @@ function fixture(t, options = {}) {
   const preview = (buildId, changes = {}) => ({ requestId: id(), buildId, name: 'Preview', deviceType: 'type', runtime: 'runtime', ...changes });
   return { root, dir, app, effects, installs, adapter, request, preview, get inventories() { return inventories; }, get service() { return service; }, restart() { service.close(); service = new PortalService({ dir, adapter, ...options }); service.start(); } };
 }
+
+test('a refused staging leaves no build directory behind', async (t) => {
+  const f = fixture(t, {}, { maxAppBytes: 1 }), request = f.request();
+  const op = await completed(f.service, f.service.registerBuild(request).operationId);
+  assert.equal(op.status, 'failed');
+  assert.equal(op.error.code, 'artifact_too_large');
+  assert.equal(f.service.build(request.buildId).status, 'failed');
+  assert.equal(fs.existsSync(path.join(f.dir, 'artifacts/builds', request.buildId)), false);
+});
 
 test('checkpoint registration is durable, immutable, and does not query/create/boot a simulator', async (t) => {
   const f = fixture(t), request = f.request();
