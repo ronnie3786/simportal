@@ -1,5 +1,6 @@
 """Experimental mitmproxy 12.2.3 adapter. No app instrumentation required."""
 import json
+from importlib.metadata import version as package_version
 import os
 import queue
 import sys
@@ -16,6 +17,9 @@ from mitmproxy.proxy.layers import TCPLayer, UDPLayer
 
 if version.VERSION != "12.2.3":
     raise RuntimeError("This experiment requires mitmproxy 12.2.3; run setup.sh")
+for package in ("mitmproxy-rs", "mitmproxy-macos"):
+    if package_version(package) != "0.12.11":
+        raise RuntimeError(f"This experiment requires {package} 0.12.11; run setup.sh")
 
 with open(os.environ["SIMPORTAL_CAPTURE_CONFIG"]) as config_file:
     CONFIG = json.load(config_file)
@@ -163,11 +167,14 @@ class Capture:
         stream.finish()
         result = stream.snapshot()
         preview = result.pop("preview")
-        if "json" in content_type and not result["preview_truncated"]:
-            try:
-                result["preview"] = redact_json_body(preview)
-            except (ValueError, TypeError):
-                result["preview"] = "[unparseable JSON omitted]"
+        if "json" in content_type:
+            if result["preview_truncated"]:
+                result["preview"] = "[JSON exceeds preview limit; body omitted]"
+            else:
+                try:
+                    result["preview"] = redact_json_body(preview)
+                except (ValueError, TypeError):
+                    result["preview"] = "[unparseable JSON omitted]"
         elif content_type.startswith("text/"):
             result["preview"] = preview.decode("utf-8", "replace")
         else:

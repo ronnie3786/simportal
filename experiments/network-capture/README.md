@@ -14,6 +14,15 @@ experiment as a supported capture feature.
 Use the Xcode already managing that Mac's simulators. Close Proxyman's active
 capture for this comparison so two interceptors do not compete.
 
+Get the isolated POC branch in a new folder, leaving any existing checkout alone:
+
+```sh
+git clone --branch codex/network-capture-poc https://github.com/ronnie3786/simportal.git simportal-network-poc
+cd simportal-network-poc
+```
+
+The repository is private, so Git needs an account with access.
+
 1. In this checkout, install the isolated helper:
 
    ```sh
@@ -99,7 +108,14 @@ remove unrelated credentials and trusted certificates.
   `--helpers` also sees WebKit/background networking helpers, but forwards
   connections untouched unless their OS process ancestry proves membership
   in a selected, still-running simulator boot. This adapter uses an internal
-  mitmproxy transport hook, so the tested mitmproxy version is pinned.
+  mitmproxy transport hook, so the tested mitmproxy and native-helper versions
+  are pinned. Each run uses a private copy of the adapter, preventing source
+  edits or updates from reloading an active capture session.
+- The `127.0.0.1` fixture bypassed local capture in the live test. Treat other
+  loopback/localhost destinations as a coverage gap until verified. A fixture
+  bound to this Mac's network-interface address was
+  captured successfully. If an app calls a backend on localhost, those requests
+  need a separate routing solution; do not interpret an empty list as no traffic.
 - Attribution is exact to the simulator process, PID/start time, and simulator
   boot. A shared helper is labeled as that helper. Its initiating app is not
   guessed. Background/shared-service coverage needs explicit validation.
@@ -119,35 +135,51 @@ remove unrelated credentials and trusted certificates.
   purges only that simulator's events; inventory errors never count as shutdown.
   Stopping the capture process loses its RAM history. Helper failure is visible
   and does not automatically restart or claim continuing coverage.
-- HTTP/3, WebSockets, background transfers, helper attribution, and coexistence
-  with other network extensions require measured results, not inferred support.
+- URLSession HTTP/1.1 and HTTP/2, plain/gzip SSE, and simulator WebKit were
+  verified. HTTP/3, WebSocket message inspection, and background URLSession
+  transfers are not yet verified. Tests ran with Tailscale's extension enabled.
 
 ## Reproduce the synthetic checks
 
 Use a separate, explicitly created simulator. Never reset or shut down other
-devices. Keep all generated output outside Git.
+devices. Keep all generated output outside Git. Use the installed environment's
+Python (`~/.simportal/network-poc/venv/bin/python`) for the Python commands below.
 
 ```sh
 python -m unittest discover -s experiments/network-capture -p 'test_*.py' -v
-python experiments/network-capture/fixture.py --state /tmp/network-fixture
+python experiments/network-capture/check_transport.py
+python experiments/network-capture/fixture.py --state /tmp/network-fixture --bind MAC_LAN_IP --port 19444
+```
+
+Keep that fixture running in its Terminal. In another Terminal:
+
+```sh
 bash experiments/network-capture/build-probe.sh /tmp/network-build /tmp/network-fixture
 xcrun simctl install SIMULATOR_UDID /tmp/network-build/NetworkProbe.app
 xcrun simctl keychain SIMULATOR_UDID add-root-cert /tmp/network-fixture/root.pem
+SIMCTL_CHILD_SIMPORTAL_PROBE_BASE_URL=https://MAC_LAN_IP:19444 xcrun simctl launch SIMULATOR_UDID org.example.simportal.NetworkProbe
 ```
 
-Use the installed environment's Python for these commands. The fixture binds
-loopback port 19443, serves JSON, ordinary and gzip SSE, and a large body.
+Replace `MAC_LAN_IP` with a network-interface address on this Mac (for example,
+the address reported by `ipconfig getifaddr en0`). This avoids the loopback
+capture limitation. Use a fresh fixture directory if changing that address,
+since it is included in the generated certificate. The fixture serves JSON,
+ordinary and gzip SSE, and a large body.
 Its ordinary simulator client uses URLSession and WKWebView. The `/pinned`
 request checks the exact fixture leaf certificate: it should work directly and
 fail under interception. The other requests should continue to succeed.
 
-Launch the probe once without capture for a baseline. Then terminate only the
-probe and use `run --udid SIMULATOR_UDID --helpers --bundle
-org.example.simportal.NetworkProbe --upstream-ca /tmp/network-fixture/root.pem`.
-The extra upstream CA trusts only the synthetic endpoint's CA; normal server
-certificate checks stay enabled. Compare client `Documents/probe.jsonl` timing
-with the inspector's live events. Repeat with two explicitly selected
-simulators to test isolation and shutdown cleanup.
+After the baseline finishes, terminate only the probe and start capture:
+
+```sh
+xcrun simctl terminate SIMULATOR_UDID org.example.simportal.NetworkProbe
+SIMCTL_CHILD_SIMPORTAL_PROBE_BASE_URL=https://MAC_LAN_IP:19444 bash experiments/network-capture/network-poc run --udid SIMULATOR_UDID --helpers --bundle org.example.simportal.NetworkProbe --upstream-ca /tmp/network-fixture/root.pem
+```
+
+The fixture CA is added to a private bundle containing the normal trusted
+public roots. Upstream certificate checks stay enabled. Compare client
+`Documents/probe.jsonl` timing with the inspector's live events. Repeat with
+two `--udid` arguments to test isolation and shutdown cleanup.
 
 ## Sources
 
