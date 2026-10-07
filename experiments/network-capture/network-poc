@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+source_dir="$(cd "$(dirname "$0")" && pwd)"
+state_dir="${SIMPORTAL_NETWORK_STATE:-$HOME/.simportal/network-poc}"
+python_bin="$state_dir/venv/bin/python"
+if [ ! -x "$python_bin" ]; then
+  printf '%s\n' 'Run bash experiments/network-capture/setup.sh first.' >&2
+  exit 1
+fi
+exec "$python_bin" "$source_dir/poc.py" "$@" --state "$state_dir"
