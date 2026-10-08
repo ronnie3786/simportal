@@ -40,6 +40,8 @@ Drive (all accept -s/--sim <sim>; coordinates are iOS points unless --pixels/--n
 Durable portals (compiled simulator apps on this host; configure lifecycle.artifactRoots)
   capabilities [--json]              includes approved artifact roots and disk admission
   storage [--json]                           Machine disk space, managed builds and 14-day cleanup candidates
+  network status [--json]                    Capture readiness, coverage and bounded-retention limits
+  network setup                              Install the pinned private runtime and CA, then guide macOS approval
   simulators [--stale] [--json]              Every simulator on this Mac with size, last use and 7-day staleness
   simulators delete <udid> --request-id <uuid> --last-used <reviewed lastUsedAt|none> --confirm [--json]
                                             Delete one shut-down simulator and its data; the Machines page does this too
@@ -138,6 +140,21 @@ const num = (v, name) => {
 // --- commands --------------------------------------------------------------
 
 const commands = {
+  async network() {
+    const action = pos[0] || 'status';
+    if (pos.length > 1 || !['setup', 'status'].includes(action)) fail('usage: simportal network setup | status [--json]');
+    if (action === 'status') {
+      const r = await api('GET', '/api/network/status');
+      return out(JSON.stringify(r, null, 2), r);
+    }
+    const { installNetworkRuntime } = await import('../lib/network-setup.js');
+    const result = installNetworkRuntime();
+    const message = result.changed
+      ? 'Network capture runtime installed. Start or restart SimPortal. If macOS opens Login Items & Extensions, approve Mitmproxy Redirector, then run `simportal network status`.'
+      : 'Network capture runtime is already installed. If status says approval_required, approve Mitmproxy Redirector in macOS Login Items & Extensions and restart SimPortal.';
+    out(message, { ...result, next: 'simportal start', approval: 'Approve Mitmproxy Redirector in macOS Login Items & Extensions if prompted.' });
+  },
+
   async storage() {
     const r = await api('GET', '/api/storage');
     out(JSON.stringify(r, null, 2), r);

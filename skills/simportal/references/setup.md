@@ -8,7 +8,7 @@ Stream and control the iOS simulators on your Mac from any browser, and give cod
 - **Every simulator on one page.** Running simulators sit on a shelf as live thumbnails. Switch between them with ⌘K, boot one with a click, or drop a zipped `.app` onto the page to install and launch it.
 - **Built for agents.** A CLI, an HTTP API and an MCP server all share one forgiving but strict way to pick a simulator ("17 pro", an alias, a UDID prefix, or whatever you're watching). Screenshots come in iOS points, so a pixel in the image is exactly where to tap.
 - **Reach it from anywhere, privately.** The server only listens on your Mac. Optional Tailscale support gives you a tailnet-only HTTPS link for your laptop, iPad or phone.
-- **No dependencies.** A small Objective-C helper plus Node's standard library. No npm packages, no Simulator.app window capture, no Screen Recording permission.
+- **No npm dependencies.** A small Objective-C helper plus Node's standard library handles streaming and control. Optional network capture uses an explicitly installed, pinned private Python runtime. No Simulator.app window capture or Screen Recording permission.
 
 > SimPortal uses Apple's private CoreSimulator and SimulatorKit frameworks, like other simulator tools do. Its end-to-end self-test passes with Xcode 26.2 / iOS 26.2 and Xcode 27.2 beta / iOS 26.2 and 27.0. See the [tested combinations and host caveat](#verified-combinations). A new Xcode can break it; `simportal doctor` and `simportal selftest` tell you quickly. It isn't affiliated with Apple.
 
@@ -30,6 +30,7 @@ Next steps, all optional:
 |---|---|
 | Type `simportal` instead of `node bin/simportal.js` | `npm link` |
 | Check Xcode, the private APIs and your simulators | `simportal doctor` |
+| Capture simulator HTTP, HTTPS and live SSE | `simportal network setup`, then `simportal network status` ([details](network.md)) |
 | Open it from your iPhone, iPad or another Mac | `simportal tailscale enable` ([details](#reach-it-from-your-other-devices)) |
 | Let Claude Code drive your simulators | `claude mcp add simportal -- simportal mcp` |
 | Start the server at login | `simportal service install` |

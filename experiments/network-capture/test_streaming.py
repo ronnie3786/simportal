@@ -16,6 +16,16 @@ SPEC.loader.exec_module(streaming)
 
 
 class StreamCaptureTests(unittest.TestCase):
+    def test_retry_above_safe_integer_is_observed_without_unsafe_number(self) -> None:
+        parser = streaming.SSEParser()
+        records = parser.feed(b"retry:9999999999999999999\n")
+
+        self.assertEqual(records, [{
+            "kind": "retry_limit",
+            "retry_text": "9999999999999999999",
+            "reason": "retry exceeds safe integer range",
+        }])
+
     def test_returns_exact_original_byte_objects_and_counts_full_body(self) -> None:
         capture = streaming.StreamCapture(max_preview_bytes=4)
         first = bytes(bytearray(b"abc"))

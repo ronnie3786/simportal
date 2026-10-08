@@ -14,7 +14,7 @@ export const SOURCES = new Map([
   ['README.md', 'references/setup.md'],
   ['SECURITY.md', 'references/security.md'],
   ['LICENSE', 'LICENSE'],
-  ...['api', 'integration', 'agent-skill', 'agents', 'builds', 'portals', 'viewer-protocol', 'how-it-works'].map(name => [`docs/${name}.md`, `references/${name}.md`]),
+  ...['api', 'integration', 'agent-skill', 'agents', 'builds', 'portals', 'viewer-protocol', 'how-it-works', 'network'].map(name => [`docs/${name}.md`, `references/${name}.md`]),
 ]);
 const hash = (value) => `sha256:${crypto.createHash('sha256').update(value).digest('hex')}`;
 const json = (value) => JSON.stringify(value, null, 2) + '\n';

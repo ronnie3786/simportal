@@ -16,6 +16,7 @@ SimPortal saves simulator app builds and streams/controls the host Mac's simulat
 | Integrate an application / Companion | [Integration](references/integration.md), [API](references/api.md) |
 | Save checkpoints or preview a saved build | [Build catalog](references/builds.md), [lifecycle](references/portals.md) |
 | Inspect/drive an existing simulator | [Agent/device reference](references/agents.md) |
+| Inspect simulator HTTP, HTTPS or SSE | [Network capture](references/network.md), [API](references/api.md#network-capture) |
 | Implement a renderer or WebView boundary | [API authentication](references/api.md#connection-and-authentication), [viewer protocol](references/viewer-protocol.md) |
 | Inspect disk or delete a saved copy | [Cleanup](references/builds.md#storage-and-explicit-cleanup) |
 | Install/update this skill in another project | [Skill packaging](references/agent-skill.md) |
