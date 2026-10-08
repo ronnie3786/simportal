@@ -17,12 +17,12 @@ import { TOOLS } from '../lib/mcp.js';
 const udid = 'AA123456-1234-1234-1234-123456789ABC';
 const body = () => ({ requestId: crypto.randomUUID(), name: 'Preview', appPath: '/builds/Example.app', deviceType: 'type', runtime: 'runtime' });
 const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
-async function fixture(t, hook) {
+async function fixture(t, hook, networkCapture) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-http-test-'));
   let booted = false;
   const simulator = {
     inventory: async () => ({ devices: [{ udid, name: 'Example', slug: 'example', booted, state: booted ? 'Booted' : 'Shutdown', deviceType: { id: 'type', name: 'Phone' }, runtime: { id: 'runtime', name: 'iOS fixture' } }], deviceTypes: [{ id: 'type', name: 'Phone', family: 'iphone' }], runtimes: [{ id: 'runtime', name: 'iOS fixture', platform: 'iOS', version: '26.2', supportedDeviceTypes: ['type'] }] }),
-    create: async () => udid, boot: async () => { booted = true; }, invalidate() {},
+    create: async () => udid, boot: async () => { booted = true; }, shutdown: async () => { booted = false; }, launch: async (_udid, bundleId) => ({ bundleId, pid: 42 }), invalidate() {},
   };
   const calls = [];
   const portalAdapter = {
@@ -45,7 +45,7 @@ async function fixture(t, hook) {
   };
   const token = crypto.randomBytes(24).toString('hex');
   const config = { token, port: 0, host: '127.0.0.1', tailscale: { httpsPort: 8530 }, sessionIdleSeconds: 90, lifecycle: { artifactRoots: ['/builds'] } };
-  const server = await startServer({ port: 0, config, simulator, portalAdapter, portalDir: dir, tailnet: { identity: async () => null }, signals: false, log: () => {} });
+  const server = await startServer({ port: 0, config, simulator, portalAdapter, portalDir: dir, tailnet: { identity: async () => null }, networkCapture, signals: false, log: () => {} });
   t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const url = `http://127.0.0.1:${server.port}`;
   async function request(route, { method = 'GET', data, auth = true, headers = {}, signal } = {}) {
@@ -114,6 +114,36 @@ test('legacy create with boot:true returns the fresh Booted snapshot', async (t)
   const r = await f.request('/api/devices', { method: 'POST', data: { name: 'Example', deviceType: 'type', runtime: 'runtime', boot: true } });
   assert.equal(r.status, 201);
   assert.equal((await r.json()).device.state, 'Booted');
+});
+
+test('network routes preserve auth, exact UDID scope, server identity, and launch degradation', async (t) => {
+  const calls = [];
+  const network = {
+    capability: () => ({ schemaVersion: 1, available: true }),
+    status: () => ({ schemaVersion: 1, enabled: true, state: 'capturing', capabilities: { https: true, sse: true, http2: true }, limits: {} }),
+    snapshot: (requested) => {
+      calls.push(['snapshot', requested]);
+      if (requested !== udid) throw Object.assign(new Error('Network capture requires an exact simulator UDID.'), { status: 400, code: 'exact_udid_required' });
+      return { schemaVersion: 1, udid: requested, epoch: crypto.randomUUID(), state: 'capturing', latest: 0, next: 0, reset: false, hasMore: false, evicted: 0, events: [] };
+    },
+    retry: async (requested) => ({ schemaVersion: 1, enabled: true, udid: requested, state: 'capturing' }),
+    beforeLaunch: async (requested) => ({ schemaVersion: 1, enabled: true, udid: requested, state: 'setup_required', reason: 'runtime_not_installed' }),
+    confirmShutdown: async (requested) => { calls.push(['confirmShutdown', requested]); },
+    start: async () => {}, close: async () => {},
+  };
+  const f = await fixture(t, undefined, network);
+  assert.equal((await f.request('/api/network/status', { auth: false })).status, 401);
+  const status = await (await f.request('/api/network/status')).json();
+  assert.equal(status.serverId, f.portals.state.serverId);
+  const response = await (await f.request(`/api/devices/${udid}/network?after=0&limit=999`)).json();
+  assert.equal(response.serverId, f.portals.state.serverId);
+  assert.equal(response.udid, udid);
+  assert.equal((await f.request('/api/devices/example/network')).status, 400);
+  assert.equal((await f.request(`/api/devices/${udid}/boot`, { method: 'POST', data: { wait: true, focus: false } })).status, 200);
+  const launch = await (await f.request(`/api/devices/${udid}/launch`, { method: 'POST', data: { bundleId: 'example.App' } })).json();
+  assert.equal(launch.networkCapture.state, 'setup_required');
+  assert.equal((await f.request(`/api/devices/${udid}/shutdown`, { method: 'POST' })).status, 200);
+  assert.deepEqual(calls, [['snapshot', udid], ['snapshot', 'example'], ['confirmShutdown', udid]]);
 });
 
 test('unknown event cursor gives reset, malformed cursor rejected, and watch timeout never cancels', async (t) => {

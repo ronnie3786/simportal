@@ -1,6 +1,6 @@
 # SimPortal API reference
 
-This is the wire contract for application clients. Start with the [integration guide](integration.md), then use this reference alongside [builds](builds.md), [lifecycle/recovery](portals.md), and the [device-control route table](agents.md#http-api). The [portable agent skill](agent-skill.md) bundles all of these documents.
+This is the wire contract for application clients. Start with the [integration guide](integration.md), then use this reference alongside [builds](builds.md), [lifecycle/recovery](portals.md), [network capture](network.md), and the [device-control route table](agents.md#http-api). The [portable agent skill](agent-skill.md) bundles all of these documents.
 
 ## Connection and authentication
 
@@ -23,6 +23,9 @@ The host runs Node 22.13+ and the native helper on macOS with Xcode. The default
 | POST | `/api/login` | Public token exchange; `{ok:true}` and session cookie |
 | POST | `/api/logout` | Authenticated `{ok:true}`; expires the browser cookie, does not revoke the service token |
 | GET | `/api/capabilities` | Authenticated capability snapshot below |
+| GET | `/api/network/status` | Owner-level network-capture readiness, capabilities and bounds |
+| GET | `/api/devices/:udid/network` | One exact UDID's retained capture page |
+| POST | `/api/devices/:udid/network/retry` | Recheck local capture readiness for one exact UDID; never downloads dependencies |
 
 Use `Content-Type: application/json` for JSON mutations. Ordinary request bodies are bounded to 2 MiB; the legacy raw zip install has its own larger bound. JSON responses are `no-store`. Unknown request fields are rejected on durable mutations; do not send Companion-only metadata to those endpoints.
 
@@ -38,6 +41,7 @@ Use `Content-Type: application/json` for JSON mutations. Ordinary request bodies
 | `buildCatalog.handoff` | `artifactRoots` absolute server-host paths, `layout`, `format:"ios-simulator-app-directory"` |
 | `buildCleanup` | `version:1`, `path:"/api/storage"`, `uiPath:"/storage"`, `ageDays:14`, `automaticDeletion:false`, `scope:"registered_staged_copies_only"`, `retainsHistory:true` |
 | `simulatorCleanup` | `version:1`, `path:"/api/simulators"`, `uiPath:"/machines"`, `fleetPath:"/api/fleet"`, `staleDays:7`, `automaticDeletion:false`, `scope:"shut_down_devices_in_default_set"`, `confirmation:"expected_last_used_at"` |
+| `networkCapture` | `schemaVersion:1`, `available:true`, configured `enabled`, status/device paths, setup command, HTTPS/SSE/HTTP2 capabilities, coverage and memory/page limits. Availability describes this server version, not current helper readiness |
 | `lifecycle` | `enabled`, `sameHostArtifacts:true`, `artifactRootsConfigured`, `freshDeviceOnly:true`, `autoResume:"queued_only"`, `scopedViewerGrants:false`, `readiness`, `limits` |
 | `storage` | Disk snapshot below, or null when unavailable from the adapter |
 | `toolchain` | `developerDir`, `xcode`, `coreSimulator`, `helperDigest`, `architecture`; can be null with `toolchainError` |
@@ -47,6 +51,62 @@ Use `Content-Type: application/json` for JSON mutations. Ordinary request bodies
 Check `protocolVersion` and each needed feature's version/enablement independently. A network/auth failure is **unavailable**, not proof of an older server. Fail closed for unsupported versions or unknown result states; accept additive response fields. Use identifiers exactly as returned. Do not derive an installed runtime ID from an Xcode marketing version. Durable previews currently validate an **iOS** runtime compatible with the chosen type and app deployment target.
 
 Disk snapshots have `totalBytes`, `usedOrReservedBytes`, `freeBytes`, `minFreeBytes`, `admissionAllowed`, `observedAt`. Values are bytes, not rounded GB. `admissionAllowed` is a momentary free-space check, not a reservation or guarantee that all queue/artifact limits will pass. The default floor is 20,000,000,000 bytes; read the configured value. Do not lower it to force admission.
+
+## Network capture
+
+Network data uses the existing authentication and same-origin protections, with an additional owner boundary for tailnet identities. Service-token and authenticated first-party browser sessions qualify. A tailnet identity must match this Mac's owner. Every response includes `schemaVersion:1` and the current durable `serverId`; validate both on every page.
+
+`GET /api/network/status` returns:
+
+```json
+{
+  "schemaVersion": 1,
+  "serverId": "<uuid>",
+  "enabled": true,
+  "state": "capturing",
+  "capabilities": { "https": true, "sse": true, "http2": true },
+  "limits": {
+    "maxBytesPerDevice": 8388608,
+    "maxEventsPerDevice": 4096,
+    "maxBytesOverall": 67108864,
+    "maxEventsOverall": 32768,
+    "maxBatchEvents": 256,
+    "maxResponseBytes": 2097152
+  }
+}
+```
+
+Possible states are `disabled`, `setup_required`, `approval_required`, `starting`, `capturing`, `helper_failed`, `shutdown`, and `unavailable`. Unknown states are not success. Non-capturing responses can include a bounded reason code. `setup_required` and `approval_required` include `setupCommand:"simportal network setup"`. Status never returns private filesystem paths, helper output, credentials, or raw errors.
+
+`GET /api/devices/:udid/network?after=<integer>&epoch=<uuid>&limit=<1..256>` requires a complete exact UDID. It does not resolve names, aliases, prefixes, slugs, `@focus`, or `@booted`.
+
+```text
+{
+  schemaVersion: 1,
+  serverId: UUID,
+  udid: exact uppercase UUID,
+  epoch: UUID,
+  state: NetworkState,
+  reason?: bounded_code,
+  setupCommand?: "simportal network setup",
+  latest: integer,
+  next: integer,
+  reset: boolean,
+  hasMore: boolean,
+  evicted: integer,
+  events: CaptureEvent[]
+}
+```
+
+Start with `after=0` and omit `epoch` to read retained history. Continue with the returned `epoch` and `next`. Events have strictly increasing `seq` values and an exact matching `udid`. `next` is the last returned sequence, or `latest` when no event is returned. `hasMore` means another bounded page exists. Pages contain at most 256 events and 2 MiB.
+
+`reset:true` means the supplied epoch no longer identifies this boot, the cursor is older than retained history, the cursor is ahead of `latest`, or the simulator shut down. After reset, consume the returned retained page as the new baseline and keep its epoch/cursor. Shutdown purges all events, changes the epoch, and always returns `state:"shutdown"`, `events:[]`, and `reset:true`. Viewer disconnect has no effect on capture history.
+
+Capture events keep the POC's snake_case inner fields. Common fields are `kind`, numeric finite `time`, `seq`, `flow`, `udid`, `pid`, `process`, `method`, `url`, `headers`, `status`, `direction`, `preview`, `http_version`, and `elapsed_ms`; event kinds add only the fields relevant to them. Accept additive fields and kinds. Secret-like headers, queries, and JSON values are redacted, bodies/previews are bounded, and binary bodies are omitted.
+
+`POST /api/devices/:udid/network/retry` uses the same exact-UDID and owner rules. It rechecks local readiness and returns a small device status. It performs no dependency download. Automatic inventory reconciliation and helper backoff normally recover without this call.
+
+See [capture lifecycle, setup, and coverage limits](network.md). Certificate pinning remains effective, and loopback traffic is outside validated local-capture coverage.
 
 ## Durable endpoint index
 

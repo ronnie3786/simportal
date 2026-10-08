@@ -1,0 +1,3 @@
+mitmproxy==12.2.3
+mitmproxy-rs==0.12.11
+mitmproxy-macos==0.12.11

@@ -266,6 +266,7 @@ class IdentityTests(unittest.TestCase):
                 "process": "MyApp",
                 "process_start": [1, 10],
                 "boot_pid": 100,
+                "boot_start": [1, 100],
                 "attribution": "simulator-process",
             },
         )
@@ -334,25 +335,37 @@ class IdentityTests(unittest.TestCase):
                 identity.identify(10, {UDID_A: {"pid": 100, "start": [1, 100]}})
             )
 
-    def test_boot_discovery_anchors_command_and_selected_udid(self) -> None:
-        ps_output = "\n".join(
-            [
-                f"10 /usr/bin/python python fake-launchd_sim {UDID_A}",
-                f"100 /System/launchd_sim launchd_sim {UDID_A}",
-                f"200 /System/launchd_sim launchd_sim {UDID_B}",
-            ]
-        )
+    def test_boot_discovery_uses_exact_simctl_manager_and_runtime_path(self) -> None:
+        def manager(command, **_kwargs):
+            self.assertEqual(command[:3], ["xcrun", "simctl", "spawn"])
+            return "100\n"
 
         def process(pid: int):
-            return self.proc(pid, 1, [1, pid], "/System/launchd_sim")
+            return self.proc(pid, 1, [1, pid], "/sbin/launchd_sim")
 
         with (
-            mock.patch.object(identity.subprocess, "check_output", return_value=ps_output),
+            mock.patch.object(identity.subprocess, "check_output", side_effect=manager),
             mock.patch.object(identity, "process", side_effect=process),
         ):
             boots = identity.simulator_boots({UDID_A})
 
-        self.assertEqual(boots, {UDID_A: {"pid": 100, "start": [1, 100]}})
+        self.assertEqual(boots, {UDID_A: {"pid": 100, "start": [1, 100], "path": "/sbin/launchd_sim"}})
+
+    def test_boot_discovery_reuses_exact_live_manager_fence(self) -> None:
+        cached = {UDID_A: {"pid": 100, "start": [1, 100], "path": "/sbin/launchd_sim"}}
+        with (
+            mock.patch.object(identity.subprocess, "check_output") as query,
+            mock.patch.object(identity, "process", return_value=self.proc(100, 1, [1, 100], "/sbin/launchd_sim")),
+        ):
+            self.assertEqual(identity.simulator_boots({UDID_A}, cached), cached)
+        query.assert_not_called()
+
+    def test_boot_discovery_rejects_host_process_named_launchd_sim(self) -> None:
+        with (
+            mock.patch.object(identity.subprocess, "check_output", return_value="300\n"),
+            mock.patch.object(identity, "process", return_value=self.proc(300, 1, [1, 300], "/tmp/fake/launchd_sim")),
+        ):
+            self.assertEqual(identity.simulator_boots({UDID_A}), {})
 
 
 class InventoryFailureTests(unittest.TestCase):
