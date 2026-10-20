@@ -17,13 +17,14 @@ import { TOOLS } from '../lib/mcp.js';
 const udid = 'AA123456-1234-1234-1234-123456789ABC';
 const body = () => ({ requestId: crypto.randomUUID(), name: 'Preview', appPath: '/builds/Example.app', deviceType: 'type', runtime: 'runtime' });
 const defer = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
-async function fixture(t, hook, networkCapture) {
+async function fixture(t, hook, networkCapture, readOnlySimulator = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-http-test-'));
   let booted = false;
   const simulator = {
     inventory: async () => ({ devices: [{ udid, name: 'Example', slug: 'example', booted, state: booted ? 'Booted' : 'Shutdown', deviceType: { id: 'type', name: 'Phone' }, runtime: { id: 'runtime', name: 'iOS fixture' } }], deviceTypes: [{ id: 'type', name: 'Phone', family: 'iphone' }], runtimes: [{ id: 'runtime', name: 'iOS fixture', platform: 'iOS', version: '26.2', supportedDeviceTypes: ['type'] }] }),
     create: async () => udid, boot: async () => { booted = true; }, shutdown: async () => { booted = false; }, launch: async (_udid, bundleId) => ({ bundleId, pid: 42 }), invalidate() {},
   };
+  if (readOnlySimulator) Object.freeze(simulator);
   const calls = [];
   const portalAdapter = {
     toolchain: async () => ({ developerDir: '/fixture/Xcode', xcode: 'fixture' }),
@@ -58,6 +59,13 @@ async function fixture(t, hook, networkCapture) {
   }
   return { ...server, request, client, calls, token };
 }
+
+test('server starts with a read-only simulator adapter', async (t) => {
+  const f = await fixture(t, undefined, undefined, true);
+  const response = await f.request('/api/health');
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).ok, true);
+});
 
 test('authenticated HTTP start persists immediately, survives observer disconnect, replays and polls identically', async (t) => {
   const gate = defer(), f = await fixture(t, (s) => s === 'booting' ? gate.promise : undefined);
