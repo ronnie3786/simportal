@@ -30,6 +30,30 @@ The path must resolve within an allowed root. V1 accepts regular-file app trees,
 
 Supply immutable build outputs. Bytes are staged when the worker reaches `staging_app`, not at HTTP acceptance time. Editing the source while queued can change which build is staged. Modification detected during copying fails staging. Once copied, SimPortal uses only its private, read-only-file copy. `artifact.digest` identifies that staged tree; `source.revision` is **caller-reported**, not proof of how it was compiled.
 
+## Optional: slim preview simulators
+
+Each preview creates a new simulator, and a stock iOS simulator idles at about 4 GB with roughly 200 background processes. With [simslim](https://github.com/MobAI-App/simslim) (MIT) installed, SimPortal can boot each new preview simulator with about 168 of its background services disabled (Siri, Spotlight, iCloud, widgets, Photos analysis, News and Weather, telemetry). Measured on an iPhone 17 Pro / iOS 26.2 simulator: 4.1 GB idle became 1.35 GB, and CPU used in the 3 minutes after boot went from 96 s to 29 s.
+
+```bash
+go install github.com/mobai-app/simslim/cmd/simslim@v0.13.0
+```
+
+```json
+{
+  "lifecycle": {
+    "slim": {
+      "enabled": true,
+      "binary": "/Users/you/go/bin/simslim",
+      "profile": "/Users/you/.simportal/simslim-previews.json"
+    }
+  }
+}
+```
+
+It's off unless `enabled` is `true`. `binary` and the optional `profile` must be absolute paths, since a launchd service rarely has `~/go/bin` on its `PATH`. A profile keeps services a project needs, for example `{"name": "previews", "except": ["photos"]}` keeps the photo picker working; `simslim profiles` lists the categories. `timeoutMs` defaults to 600000.
+
+Slimming runs inside the `booting` step on the portal's own new simulator only, and its `booting` receipt carries `slim: {applied, profile}`. If simslim fails, the error is recorded in that receipt and the simulator boots stock, so a preview never fails because of it. Nothing else on the Mac changes: no sudo, no SIP change, no edits to Xcode or the shared runtime. `simslim off <udid>` restores one simulator. Slimmed previews lose Siri and speech, push, iCloud, StoreKit, widgets and Live Activities, and Spotlight unless the profile keeps them.
+
 ## Start, observe, stop
 
 ```sh

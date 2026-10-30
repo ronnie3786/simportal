@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => value.startsWith('--') ? [...pairs, [value.slice(2), all[i + 1]]] : pairs, []));
-if (!args['developer-dir'] || !args.runtime || !args.type) throw new Error('Usage: node scripts/portal-smoke.js --developer-dir <already-initialized Xcode/Contents/Developer> --runtime <exact-id> --type <exact-id> [--output <new-private-directory>]');
+if (!args['developer-dir'] || !args.runtime || !args.type) throw new Error('Usage: node scripts/portal-smoke.js --developer-dir <already-initialized Xcode/Contents/Developer> --runtime <exact-id> --type <exact-id> [--output <new-private-directory>] [--simslim <absolute simslim binary>]');
 process.env.DEVELOPER_DIR = args['developer-dir'];
 const root = args.output || path.join(os.tmpdir(), `simportal-lifecycle-${crypto.randomUUID()}`);
 fs.mkdirSync(root, { mode: 0o700 });
@@ -64,7 +64,7 @@ await sim.run('xcrun', ['--sdk', 'iphonesimulator', 'clang', '-target', `${proce
 fs.writeFileSync(path.join(app, 'Info.plist'), JSON.stringify({ CFBundleExecutable: 'Fixture', CFBundleIdentifier: 'example.simportal.LifecycleFixture', CFBundlePackageType: 'APPL', CFBundleName: 'Lifecycle Fixture', CFBundleVersion: '1', CFBundleShortVersionString: '1.0', CFBundleSupportedPlatforms: ['iPhoneSimulator'], MinimumOSVersion: '26.0', UIDeviceFamily: [1, 2], UILaunchScreen: {}, UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false, UISceneConfigurations: { UIWindowSceneSessionRoleApplication: [{ UISceneConfigurationName: 'Default', UISceneDelegateClassName: 'SceneDelegate' }] } } }));
 await sim.run('plutil', ['-convert', 'binary1', path.join(app, 'Info.plist')]);
 await sim.run('codesign', ['--force', '--sign', '-', '--timestamp=none', app]);
-const config = { port: 0, host: '127.0.0.1', token: crypto.randomBytes(32).toString('base64url'), sessionIdleSeconds: 10, tailscale: { httpsPort: 8530, trustIdentityHeaders: false }, lifecycle: { artifactRoots: [root] } };
+const config = { port: 0, host: '127.0.0.1', token: crypto.randomBytes(32).toString('base64url'), sessionIdleSeconds: 10, tailscale: { httpsPort: 8530, trustIdentityHeaders: false }, lifecycle: { artifactRoots: [root], ...(args.simslim ? { slim: { enabled: true, binary: args.simslim } } : {}) } };
 let server, accepted, outcome;
 async function request(method, route, body, options = {}) {
   const response = await fetch(server.localBase() + route, { method, headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(options.timeoutMs || 30000) });
@@ -97,6 +97,15 @@ try {
   outcome = (await request('GET', accepted.statusPath)).operation; write('operation.json', outcome);
   assert.equal(outcome.status, 'succeeded', JSON.stringify(outcome.error));
   report.checks.push('ordered validate/stage/create/boot/install/launch/encoded-frame receipts');
+  if (args.simslim) {
+    const slim = outcome.steps.find((step) => step.name === 'booting').receipt.slim;
+    assert.equal(slim?.applied, true, JSON.stringify(slim));
+    const udid = outcome.steps.find((step) => step.name === 'creating_simulator').receipt.udid;
+    const status = JSON.parse((await sim.run(args.simslim, ['status', udid, '--json'])).toString());
+    const measured = (await sim.run(args.simslim, ['measure', udid])).toString().trim();
+    write('slim-status.json', { receipt: slim, status, measured });
+    report.checks.push('preview simulator booted slim through lifecycle.slim');
+  }
   const portal = await request('GET', `/api/portals/${accepted.portalId}`); write('portal.json', portal);
   assert.equal(portal.portal.readyReceipt.clientDisplayed, false);
   assert.ok(portal.portal.readyReceipt.appProcess.pid > 0);
