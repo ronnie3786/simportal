@@ -117,7 +117,7 @@ simportal operation watch <operation-id> --jsonl
 simportal portal status <portal-id> --json
 ```
 
-Configure `lifecycle.artifactRoots` first; none are allowed by default. Interrupted effects are never blindly replayed, and cancellation/explicit stop never deletes simulator data. Read [the lifecycle API guide](portals.md) for setup, HTTP/MCP, limits, recovery and the difference between historical readiness and a client displaying live video. Compilation and embedded WebView integration remain outside this API.
+Configure `lifecycle.artifactRoots` first; none are allowed by default. Interrupted effects are never blindly replayed, and cancellation/explicit stop never deletes simulator data. Read [the lifecycle API guide](portals.md) for setup, HTTP/MCP, limits, recovery and the difference between historical readiness and a client displaying live video. Compilation and embedded WebView integration remain outside this API. Previews can optionally boot slim with [simslim](portals.md#optional-slim-preview-simulators) to cut each simulator's idle memory by about two thirds.
 
 ### Multiple checkpoint builds
 
