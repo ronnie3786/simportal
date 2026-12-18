@@ -46,7 +46,7 @@ The server owns the work after acceptance, persists receipts and exposes replaya
 
 The legacy `create`, `boot`, `install` and `launch` commands remain separate, non-idempotent operations. `/api/events` remains the shelf/focus feed; lifecycle progress is at `/api/operations/:id/events`. See [portals.md](portals.md) for complete HTTP/MCP, SSE, cancellation, recovery and limits.
 
-For beta Xcode checks, use the [isolated self-test procedure](../README.md#verified-combinations). The server's startup environment chooses Xcode, not a later CLI command's environment.
+For beta Xcode checks, use the [isolated self-test procedure](how-it-works.md#xcode-versions). The server's startup environment chooses Xcode, not a later CLI command's environment.
 
 ## Multiple builds and checkpoints
 

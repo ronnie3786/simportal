@@ -940,7 +940,7 @@ static int doctor(void) {
     @"xcode": [NSString stringWithFormat:@"%@ (%@)", xcodeVersion ?: @"?", xcodeBuild ?: @"?"],
     @"coreSimulator": coreSimVersion ?: @"?",
     @"inputTransport": SPUsesDTUHID() ? @"dtuhid" : @"indigo",
-    @"verifiedAgainst": @"Xcode 26.2 (17C52) / iOS 26.2; Xcode 27.2 beta (27B5019j) / iOS 26.2 and 27.0 (24A434); see README for host caveat",
+    @"verifiedAgainst": @"Xcode 26.2 (17C52) / iOS 26.2; Xcode 27.2 beta (27B5019j) / iOS 26.2 and 27.0 (24A434); see docs/how-it-works.md for host caveat",
     @"checks": checks,
     @"frameworks": err ?: @"ok",
   };

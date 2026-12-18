@@ -39,3 +39,27 @@ On an Apple silicon Mac with Xcode 26.2:
 - Input to changed frame: 12–106 ms through a Tailscale HTTPS link. WebSocket round trips were 1–6 ms.
 - Streaming a 2064×2752 iPad at about 58 fps used about 7% of one CPU core, and an idle session about 0.2%.
 - H.264 averaged about 0.8 Mbps in normal use, since frames are only sent on change.
+
+## Xcode versions
+
+`simportal doctor` checks the private API shapes; `simportal selftest` creates a throwaway simulator and checks boot, H.264 frames, screenshots, input and new crash reports. It doesn't prove that a particular app installs or launches.
+
+Input follows the loaded CoreSimulator version. CoreSimulator 1155.4 and newer use the DTUHID guest service for touches, buttons and keyboard; older versions use Indigo. After updating SimPortal, rebuild the helper and restart the server. Running simulators stay up.
+
+To try a beta Xcode without switching your default or stopping the running server, use an isolated server home and a free port:
+
+```bash
+(
+  export SIMPORTAL_HOME="$(mktemp -d /tmp/simportal-beta.XXXXXX)"
+  export SIMPORTAL_PORT=4281
+  export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+  trap 'node bin/simportal.js stop' EXIT
+  node bin/simportal.js selftest --runtime "iOS 26.2"
+)
+```
+
+Set `DEVELOPER_DIR` before starting the server. Changing it on a later CLI command doesn't change the Xcode a running server uses.
+
+The first `simctl` run after installing a new Xcode, and importing a runtime, can restart Apple's shared CoreSimulator service and shut down other booted simulators. An isolated SimPortal server doesn't isolate those services, so pick a quiet moment.
+
+The Xcode 27.2 beta results ran on macOS 26.2, below that beta's declared macOS 26.6 minimum.
