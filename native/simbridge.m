@@ -588,13 +588,14 @@ static void *touchMessage(uint64_t type, CGPoint p, CGPoint *p2) {
 }
 
 // Moves arriving faster than SimulatorKit's ~16ms drag limit are coalesced to the latest.
-static BOOL gHasPendingMove;
+static const uint64_t kMoveIntervalUs = 16000;
+static dispatch_block_t gPendingFlush;
 static CGPoint gPendingMove, gPendingMove2;
 static BOOL gPendingHas2;
 
 static BOOL sendMove(CGPoint p, CGPoint *p2, NSString **err) {
   if (SPUsesDTUHID()) {
-    if (nowUs() - gLastMoveUs < 16000) return NO;
+    if (nowUs() - gLastMoveUs < kMoveIntervalUs) return NO;
     gLastMoveUs = nowUs();
     sendDTUHID(SPDTUTouchMessage(1, p, p2), err);
     return YES; // failures are reported, only rate limiting requests rescheduling
@@ -606,14 +607,24 @@ static BOOL sendMove(CGPoint p, CGPoint *p2, NSString **err) {
   return YES;
 }
 
-static void flushPendingMove(void) {
-  if (!gHasPendingMove) return;
-  CGPoint p2 = gPendingMove2;
-  if (sendMove(gPendingMove, gPendingHas2 ? &p2 : NULL, NULL)) {
-    gHasPendingMove = NO;
-  } else {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_MSEC), gInputQueue, ^{ flushPendingMove(); });
-  }
+// Every caller and the one-shot block run on gInputQueue. A cancelled block
+// cannot run concurrently with release or consume the next gesture's move.
+static void cancelPendingMove(void) {
+  if (gPendingFlush) dispatch_block_cancel(gPendingFlush);
+  gPendingFlush = nil;
+}
+
+static void scheduleMove(void) {
+  if (gPendingFlush) return;
+  uint64_t now = nowUs(), deadline = gLastMoveUs + kMoveIntervalUs;
+  // Legacy Indigo may still refuse a drag just beyond the estimated deadline.
+  uint64_t delay = deadline > now ? deadline - now : 1000;
+  gPendingFlush = dispatch_block_create(0, ^{
+    gPendingFlush = nil;
+    CGPoint p2 = gPendingMove2;
+    if (!sendMove(gPendingMove, gPendingHas2 ? &p2 : NULL, NULL)) scheduleMove();
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_USEC), gInputQueue, gPendingFlush);
 }
 
 // iOS ignores touches shorter than a real finger can make; clicks from automation and fast
@@ -624,23 +635,21 @@ static uint64_t gTouchBeganUs;
 static NSString *touch(NSString *phase, CGPoint p, CGPoint *p2) {
   NSString *err = nil;
   if ([phase isEqualToString:@"began"]) {
-    gHasPendingMove = NO;
+    cancelPendingMove();
     gTouchBeganUs = nowUs();
     if (SPUsesDTUHID()) sendDTUHID(SPDTUTouchMessage(0, p, p2), &err);
     else sendIndigo(touchMessage(kEventDown, p, p2), &err);
   } else if ([phase isEqualToString:@"moved"]) {
     if (!sendMove(p, p2, &err)) {
-      BOOL scheduled = gHasPendingMove;
-      gHasPendingMove = YES;
       gPendingMove = p;
       gPendingHas2 = p2 != NULL;
       if (p2) gPendingMove2 = *p2;
-      if (!scheduled) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), gInputQueue, ^{ flushPendingMove(); });
+      scheduleMove();
     } else {
-      gHasPendingMove = NO;
+      cancelPendingMove();
     }
   } else { // ended / cancelled
-    gHasPendingMove = NO;
+    cancelPendingMove();
     uint64_t held = nowUs() - gTouchBeganUs;
     if (held < kMinTouchUs) usleep((useconds_t)(kMinTouchUs - held));
     if (SPUsesDTUHID()) sendDTUHID(SPDTUTouchMessage(2, p, p2), &err);
