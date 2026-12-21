@@ -1,5 +1,6 @@
 // Live viewer: one simulator, streamed over a WebSocket and driven by pointer, wheel and keyboard.
 import { h, icon, api, toast, store, subscribe, topbar, openPalette, navigate, devUrl, deviceMeta, copyLine, copyText, mod } from './app.js';
+import { touchSender } from './touch.js';
 import { CODE_TO_USAGE } from '/keys.js';
 
 const PKT = { H264_CONFIG: 2, H264_FRAME: 3, JPEG: 4 };
@@ -85,7 +86,13 @@ export function mountViewer(container, { ref, follow = false }) {
 
   // --- layout --------------------------------------------------------------------
 
+  let bounds;
+  const invalidateBounds = () => { bounds = null; };
+  const screenBounds = () => (bounds ??= screen.getBoundingClientRect());
+  window.addEventListener('scroll', invalidateBounds, true);
+  window.addEventListener('resize', invalidateBounds);
   function layout() {
+    invalidateBounds();
     const scr = device?.screen;
     const w = frameW || scr?.width || 1206;
     const hgt = frameH || scr?.height || 2622;
@@ -157,6 +164,7 @@ export function mountViewer(container, { ref, follow = false }) {
       if (sock !== ws || disposed) return;
       live = false;
       phase = 'Reconnecting';
+      resetPointers();
       releaseKeys();
       setOverlay('Connection lost. Reconnecting…');
       wsTimer = setTimeout(connect, reconnectDelay);
@@ -204,6 +212,7 @@ export function mountViewer(container, { ref, follow = false }) {
         rtt = performance.now() - m.t;
         break;
       case 'ended':
+        resetPointers();
         live = false;
         setOverlay(m.reason === 'simulator shut down' ? `${device.name} shut down.` : 'Stream restarting…', m.reason === 'simulator shut down' ? h('button', { class: 'btn primary', onclick: () => send({ type: 'boot' }) }, icon('power'), 'Boot it') : null);
         break;
@@ -334,11 +343,19 @@ export function mountViewer(container, { ref, follow = false }) {
 
   const pointers = new Map();
   let gesture = null; // 'one' | 'two' | 'pinch' | 'done'
-  let moveQueued = false;
+  const { touch, reset } = touchSender(send, () => ws?.bufferedAmount || 0);
+  let dotFrame = null;
+  function resetPointers() {
+    reset();
+    cancelAnimationFrame(wheelFrameId);
+    wheel = gesture = null;
+    pointers.clear();
+    hideDot();
+  }
   let touchDot = null;
 
   const norm = (e) => {
-    const r = screen.getBoundingClientRect();
+    const r = screenBounds();
     return { x: clamp((e.clientX - r.left) / r.width), y: clamp((e.clientY - r.top) / r.height) };
   };
   const mirror = (p) => ({ x: 1 - p.x, y: 1 - p.y });
@@ -359,21 +376,23 @@ export function mountViewer(container, { ref, follow = false }) {
     if (!live || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
     screen.setPointerCapture(e.pointerId);
-    if (!touchUI) keySink.focus({ preventScroll: true });
+    invalidateBounds();
     endWheel();
     const p = norm(e);
     lastPoint = p;
     pointers.set(e.pointerId, p);
     if (pointers.size === 1) {
       gesture = e.altKey ? 'pinch' : 'one';
-      send(touchMsg('began'));
-      showDot(p);
+      touch(touchMsg('began'));
+      if (!touchUI) keySink.focus({ preventScroll: true });
+      invalidateBounds();
+      paintDot();
     } else if (pointers.size === 2 && gesture === 'one') {
       // A second finger arrived: lift the first, then start a two-finger touch.
       const first = [...pointers.values()][0];
-      send({ type: 'touch', phase: 'ended', x: first.x, y: first.y });
+      touch({ type: 'touch', phase: 'ended', x: first.x, y: first.y });
       gesture = 'two';
-      send(touchMsg('began'));
+      touch(touchMsg('began'));
     }
   });
   screen.addEventListener('pointermove', (e) => {
@@ -381,21 +400,15 @@ export function mountViewer(container, { ref, follow = false }) {
     const p = norm(e);
     pointers.set(e.pointerId, p);
     lastPoint = p;
-    moveDot(p);
-    if (!moveQueued) {
-      moveQueued = true;
-      requestAnimationFrame(() => {
-        moveQueued = false;
-        if (pointers.size && gesture !== 'done') send(touchMsg('moved'));
-      });
-    }
+    touch(touchMsg('moved'));
+    paintDot();
   });
   const endPointer = (e) => {
     if (!pointers.has(e.pointerId)) return;
     const p = norm(e);
     pointers.set(e.pointerId, p);
     lastPoint = p;
-    if (gesture !== 'done') send(touchMsg('ended'));
+    if (gesture !== 'done') touch(touchMsg('ended'));
     gesture = pointers.size > 1 ? 'done' : null;
     pointers.delete(e.pointerId);
     if (!pointers.size) {
@@ -407,16 +420,20 @@ export function mountViewer(container, { ref, follow = false }) {
   screen.addEventListener('pointercancel', endPointer);
   screen.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  function showDot(p) {
-    hideDot();
-    touchDot = h('span', { class: 'touch-dot' });
-    screen.append(touchDot);
-    moveDot(p);
-  }
-  function moveDot(p) {
-    if (touchDot) Object.assign(touchDot.style, { left: `${p.x * 100}%`, top: `${p.y * 100}%` });
+  function paintDot() {
+    if (dotFrame !== null) return;
+    dotFrame = requestAnimationFrame(() => {
+      dotFrame = null;
+      if (!touchDot) {
+        touchDot = h('span', { class: 'touch-dot' });
+        screen.append(touchDot);
+      }
+      Object.assign(touchDot.style, { left: `${lastPoint.x * 100}%`, top: `${lastPoint.y * 100}%` });
+    });
   }
   function hideDot() {
+    if (dotFrame !== null) cancelAnimationFrame(dotFrame);
+    dotFrame = null;
     touchDot?.remove();
     touchDot = null;
   }
@@ -425,15 +442,17 @@ export function mountViewer(container, { ref, follow = false }) {
   // wheel says it should be (a notched mouse wheel jumps 100+ px per event, which iOS won't
   // treat as a drag), and lifts only after resting, so scrolls stop where they're left.
   let wheel = null;
+  let wheelFrameId;
   const WHEEL_STEP_PX = 28;
   function endWheel() {
     if (!wheel) return;
-    send({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
+    cancelAnimationFrame(wheelFrameId);
+    touch({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
     wheel = null;
   }
   function wheelFrame() {
     if (!wheel) return;
-    const r = screen.getBoundingClientRect();
+    const r = screenBounds();
     const dx = (wheel.tx - wheel.x) * r.width;
     const dy = (wheel.ty - wheel.y) * r.height;
     const dist = Math.hypot(dx, dy);
@@ -441,39 +460,41 @@ export function mountViewer(container, { ref, follow = false }) {
       const k = Math.min(1, WHEEL_STEP_PX / dist);
       wheel.x += (dx * k) / r.width;
       wheel.y += (dy * k) / r.height;
-      send({ type: 'touch', phase: 'moved', x: clamp(wheel.x), y: clamp(wheel.y) });
+      touch({ type: 'touch', phase: 'moved', x: clamp(wheel.x), y: clamp(wheel.y) });
       if (wheel.x < 0.03 || wheel.x > 0.97 || wheel.y < 0.05 || wheel.y > 0.95) {
         // Out of room: lift, then put the finger back where it started and keep going.
-        send({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
+        touch({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
         const restX = wheel.tx - wheel.x;
         const restY = wheel.ty - wheel.y;
         Object.assign(wheel, { x: wheel.ox, y: wheel.oy, tx: wheel.ox + restX, ty: wheel.oy + restY });
-        send({ type: 'touch', phase: 'began', x: wheel.x, y: wheel.y });
+        touch({ type: 'touch', phase: 'began', x: wheel.x, y: wheel.y });
       }
     } else if (performance.now() - wheel.lastInput > 140) {
-      send({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
+      touch({ type: 'touch', phase: 'ended', x: clamp(wheel.x), y: clamp(wheel.y) });
       wheel = null;
       return;
     }
-    requestAnimationFrame(wheelFrame);
+    wheelFrameId = requestAnimationFrame(wheelFrame);
   }
   screen.addEventListener(
     'wheel',
     (e) => {
       if (!live || pointers.size) return;
       e.preventDefault();
-      const r = screen.getBoundingClientRect();
+      const startWheel = !wheel;
+      if (startWheel) invalidateBounds();
+      const r = screenBounds();
       const unit = e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? r.height : 1;
       if (!wheel) {
         const p = norm(e);
         const start = { x: clamp(p.x, 0.1, 0.9), y: clamp(p.y, 0.2, 0.8) };
         wheel = { ...start, tx: start.x, ty: start.y, ox: start.x, oy: start.y, lastInput: 0 };
-        send({ type: 'touch', phase: 'began', x: wheel.x, y: wheel.y });
-        requestAnimationFrame(wheelFrame);
+        touch({ type: 'touch', phase: 'began', x: wheel.x, y: wheel.y });
       }
       wheel.tx -= (e.deltaX * unit) / r.width;
       wheel.ty -= (e.deltaY * unit) / r.height;
       wheel.lastInput = performance.now();
+      if (startWheel) wheelFrame();
     },
     { passive: false },
   );
@@ -582,12 +603,8 @@ export function mountViewer(container, { ref, follow = false }) {
     if (!d || d.udid === device?.udid) return;
     releaseKeys();
     endWheel();
-    if (pointers.size) {
-      send(touchMsg('ended'));
-      pointers.clear();
-      gesture = null;
-      hideDot();
-    }
+    if (pointers.size && gesture !== 'done') touch(touchMsg('ended'));
+    resetPointers();
     takeFocus = !follow;
     if (!follow) {
       history.replaceState(null, '', devUrl(d));
@@ -927,6 +944,11 @@ export function mountViewer(container, { ref, follow = false }) {
     clearInterval(statsTimer);
     clearTimeout(wsTimer);
     ro.disconnect();
+    window.removeEventListener('scroll', invalidateBounds, true);
+    window.removeEventListener('resize', invalidateBounds);
+    endWheel();
+    if (pointers.size && gesture !== 'done') touch(touchMsg('ended'));
+    resetPointers();
     unsub();
     unsubFollow();
     releaseKeys();
